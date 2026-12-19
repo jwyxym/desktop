@@ -1,0 +1,151 @@
+@import 'variables';
+@import 'themes/dark';
+@import 'mixins';
+@import 'globals';
+@import 'type';
+@import 'ui/ui-view';
+@import 'ui/button';
+@import 'ui/row';
+@import 'ui/text-box';
+@import 'ui/password-text-box';
+@import 'ui/ref';
+@import 'ui/octicons';
+@import 'ui/dialog';
+@import 'ui/add-repository';
+@import 'ui/no-repositories';
+@import 'ui/missing-repository-view';
+@import 'ui/window/tooltips';
+@import 'ui/toolbar/toolbar';
+@import 'ui/toolbar/button';
+@import 'ui/tab-bar';
+@import 'ui/repository';
+
+.clone-progress {
+	progress {
+		display: block;
+		width: 100%;
+		height: 12px;
+		margin: var(--spacing) 0;
+		accent-color: var(--color-accent-fg, #0969da);
+	}
+	.clone-counts { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+	.clone-path { margin-top: var(--spacing); overflow-wrap: anywhere; color: var(--text-secondary-color); }
+}
+
+dialog.repository-secret {
+	width: 540px;
+	overflow-wrap: anywhere;
+	[role="alert"], .delete-secret { color: var(--color-deleted); }
+	.secret-list {
+		padding: 0 var(--spacing) 0 0;
+		margin: 0;
+		max-height: 40vh;
+		overflow: auto;
+		li {
+			display: flex;
+			align-items: center;
+			gap: var(--spacing);
+			border-top: var(--base-border);
+			padding: var(--spacing) 0;
+		}
+		li > div { flex: 1; min-width: 0; }
+		small { display: block; color: var(--text-secondary-color); }
+		button { flex: none; min-width: 76px; white-space: nowrap; }
+	}
+}
+
+dialog.clone-repository, dialog.repository-secret {
+	max-width: calc(100vw - var(--spacing-quad));
+
+	.dialog-content > .row-component:not(:last-child) {
+		margin-bottom: var(--spacing);
+	}
+
+	.operation-error {
+		color: var(--color-deleted);
+		padding: 0 var(--spacing-double) var(--spacing-double);
+		overflow-wrap: anywhere;
+		max-height: 20vh;
+		overflow: auto;
+	}
+}
+
+#no-repositories {
+	overflow: auto;
+	overflow-wrap: anywhere;
+	> section {
+		width: min(100%, 480px);
+		flex: none;
+		margin-block: auto;
+	}
+	.content > .content-pane {
+		width: 100%;
+		max-width: 100%;
+	}
+	.saved-repositories {
+		max-height: 24vh;
+		overflow: auto;
+		margin-block: var(--spacing);
+	}
+
+	@media (max-width: 720px) {
+		padding: var(--spacing-double);
+		.content > .content-pane {
+			max-width: 100%;
+		}
+		img {
+			display: none;
+		}
+	}
+}
+
+#add-existing-repository-path-error {
+	color: var(--color-deleted);
+	overflow-wrap: anywhere;
+}
+
+@import 'ui/window/title-bar';
+
+#content { flex-direction: column; }
+.repository-workspace { flex: 1; min-height: 0; }
+#desktop-app-title-bar {
+	background: var(--toolbar-background-color);
+	.drag-space { flex: 1; min-width: 36px; }
+	.window-controls { margin-left: 0; display: flex; }
+	> button {
+		-webkit-app-region: no-drag;
+		background: transparent;
+		color: white;
+		border: none;
+		padding: 0 10px;
+		font: inherit;
+		white-space: nowrap;
+		&:disabled { opacity: .6; }
+		&:hover:enabled { background: #484f58; }
+	}
+	.title-login { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+}
+dialog.github-login {
+	width: 420px;
+	[role="alert"] { color: var(--error-color, #cf222e); }
+	details { margin-top: var(--spacing-double); }
+	summary { cursor: pointer; margin-bottom: var(--spacing); }
+	.device-code { font: bold 22px monospace; letter-spacing: 2px; }
+	.dialog-content button + button { margin-left: var(--spacing); }
+}
+
+dialog#proxy-settings {
+	width: 400px;
+	#proxy-hint { color: var(--text-secondary-color); }
+	[role="alert"] { color: var(--color-deleted); overflow-wrap: anywhere; }
+}
+
+dialog.github-login, dialog#proxy-settings {
+	.dialog-footer {
+		flex-direction: row;
+		gap: var(--spacing);
+		> button { flex: none; margin: 0; }
+		.button-group { margin-left: auto; }
+		.button-group button { min-width: 100px; }
+	}
+}

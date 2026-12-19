@@ -1,0 +1,16 @@
+{
+	"productName": "Desktop Rust",
+	"version": "0.1.0",
+	"identifier": "dev.desktop-rs.app",
+	"build": {
+		"beforeDevCommand": { "script": "npm run dev", "cwd": "../front" },
+		"beforeBuildCommand": { "script": "npm run build", "cwd": "../front" },
+		"devUrl": "http://localhost:1420",
+		"frontendDist": "../front/dist"
+	},
+	"app": {
+		"windows": [{ "title": "Desktop Rust", "width": 1100, "height": 760, "minWidth": 720, "minHeight": 480, "decorations": false }],
+		"security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'" }
+	},
+	"bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

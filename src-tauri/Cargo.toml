@@ -1,0 +1,15 @@
+[workspace]
+members = [".", "crates/api", "crates/db", "crates/gh", "crates/git"]
+resolver = "2"
+
+[package]
+name = "desktop-rs"
+version = "0.1.0"
+edition = "2024"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+desktop-api = { path = "crates/api" }
+tauri = { version = "2", features = [] }

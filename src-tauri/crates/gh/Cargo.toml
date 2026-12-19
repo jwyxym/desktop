@@ -1,0 +1,13 @@
+[package]
+name = "desktop-gh"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+keyring = { version = "2.3.3", default-features = false, features = ["platform-windows"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "form"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["time", "process", "io-util", "sync", "macros"] }
+base64 = "0.22"
+crypto_box = { version = "0.9", features = ["seal", "getrandom"] }
+octocrab = { version = "0.54", default-features = false, features = ["default-client", "opentls"] }
