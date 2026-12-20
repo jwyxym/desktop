@@ -31,49 +31,21 @@ jobs:
       with:
         workspaces: './src-tauri -> target'
 
-    - name: Install wget and unzip
-      run: choco install wget unzip -y
+    - name: Install frontend dependencies
+      working-directory: front
+      run: npm ci
 
-    - name: NPM Init
-      run: |
-        cd front
-        npm ci
-        npm run tauri build
-    
-    - name: Copy
-      shell: cmd
-      run: |
-        set "found_msi="
-        set "found_exe="
-        mkdir build
+    - name: Build Windows executable
+      working-directory: front
+      run: npm run tauri -- build --no-bundle
 
-        for %%f in (.\src-tauri\target\release\bundle\msi\*) do (
-            if not defined found_msi (
-                copy "%%f" ".\build\desktop-rs.msi"
-                set "found_msi=1"
-            )
-        )
-
-        for %%f in (.\src-tauri\target\release\bundle\nsis\*) do (
-            if not defined found_exe (
-                copy "%%f" ".\build\desktop-rs.exe"
-                set "found_exe=1"
-            )
-        )
-
-    - name: Upload File
+    - name: Upload Windows executable
       uses: actions/upload-artifact@v4
       with:
         name: desktop-rs.exe
         retention-days: 1
-        path: .\build\desktop-rs.exe
-
-    - name: Upload File
-      uses: actions/upload-artifact@v4
-      with:
-        name: desktop-rs.msi
-        retention-days: 1
-        path: .\build\desktop-rs.msi
+        path: src-tauri/target/release/desktop-rs.exe
+        if-no-files-found: error
 
   create-release:
     needs: build-windows
@@ -83,21 +55,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download release artifacts
+      - name: Download Windows executable
         uses: actions/download-artifact@v4
         with:
-          pattern: desktop-rs.*
+          name: desktop-rs.exe
           path: build
-          merge-multiple: false
 
       - name: Create release-latest
         run: |
-          cd build
+          set -euo pipefail
+          test -s build/desktop-rs.exe || { echo "::error::Missing or empty desktop-rs.exe"; exit 1; }
           gh release delete release-latest --cleanup-tag -y || true
-          gh release create release-latest $(find . -type f) \
+          gh release create release-latest build/desktop-rs.exe \
             --target "$GITHUB_SHA" \
             --title "release-latest" \
-            --notes "Latest build for ${{ github.ref_name }}" \
+            --notes "Latest build for $GITHUB_REF_NAME" \
             --latest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
