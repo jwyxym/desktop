@@ -16,6 +16,7 @@ pub(super) struct HistoryMetadata {
 	linear: Vec<String>,
 	resettable: Vec<String>,
 	unpublished: Vec<String>,
+	undoable: bool,
 }
 
 impl HistoryMetadata {
@@ -49,6 +50,8 @@ impl HistoryMetadata {
 		// Follow the first-parent chain only up to the first published commit.
 		if let Ok(local) = run(git(root).args(["rev-list", "--max-count=100", "HEAD", "--not", "--remotes"])) {
 			let mut sha: String = repo.head_id()?.to_string();
+			self.undoable = repo.state().is_none() && local.lines().next() == Some(sha.as_str())
+				&& (self.linear.first() == Some(&sha) || self.parents.get(&sha).is_some_and(|parents| parents.len() > 1));
 			while local.lines().any(|id| id == sha) {
 				let Some(parent) = self.parents.get(&sha).and_then(|ids| ids.first()) else { break };
 				self.resettable.push(parent.clone());
@@ -74,13 +77,48 @@ pub enum HistoryAction {
 	CherryPick { target: String, mainline: Option<usize> },
 }
 
-fn run(command: &mut Command) -> Result<String, String> {
+pub(super) fn run(command: &mut Command) -> Result<String, String> {
 	let output: Output = command.output().map_err(|error| format!("Cannot start Git: {error}"))?;
 	let text: String = String::from_utf8_lossy(&output.stdout).trim().to_owned();
 	if !output.status.success() {
 		return Err(format!("{text}\n{}", String::from_utf8_lossy(&output.stderr)).trim().to_owned());
 	}
 	Ok(text)
+}
+
+/// Undo only the reviewed branch tip. Leave the worktree (including subsequent edits) intact.
+pub fn undo_commit(root: &Path, branch: &str, head: &str) -> Result<(String, String), String> {
+	let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
+	let reference: String = format!("refs/heads/{branch}");
+	if repo.state().is_some() { return Err("Finish the current Git operation first.".into()); }
+	if run(git(root).args(["symbolic-ref", "HEAD"]))? != reference
+		|| run(git(root).args(["rev-parse", "--verify", "HEAD"]))? != head {
+		return Err("The current branch or commit changed. Refresh before undoing.".into());
+	}
+	if run(git(root).args(["rev-list", "-1", "HEAD", "--not", "--remotes"]))? != head {
+		return Err("Only an unpushed commit at the tip of the current branch can be undone.".into());
+	}
+	if !git(root).args(["diff", "--cached", "--quiet", "--no-ext-diff", head, "--"])
+		.output().map_err(|error| error.to_string())?.status.success() {
+		return Err("Unstage your changes or resolve conflicts before undoing this commit.".into());
+	}
+	let message: String = run(git(root).args(["log", "-1", "--format=%s%x00%b", head, "--"]))?;
+	let (summary, body): (&str, &str) = message.split_once('\0').ok_or("Cannot read the commit message.")?;
+	let commit: gix::Commit<'_> = repo.head_commit().map_err(|error| error.to_string())?;
+	if commit.id.to_string() != head { return Err("HEAD changed. Refresh and try again.".into()); }
+	if let Some(parent) = commit.parent_ids().next() {
+		let id: String = parent.to_string();
+		run(git(root).args(["reset", "--mixed", &id, "--"]))?;
+	} else {
+		// A root commit has no parent. Keep HEAD symbolic and return to an unborn branch.
+		run(git(root).args(["update-ref", "ORIG_HEAD", head]))?;
+		run(git(root).args(["update-ref", "-d", &reference, head]))?;
+		if let Err(error) = run(git(root).args(["read-tree", "--empty"])) {
+			run(git(root).args(["update-ref", &reference, head, ""]))?;
+			return Err(error);
+		}
+	}
+	Ok((summary.to_owned(), body.to_owned()))
 }
 
 fn reorder(root: &Path, metadata: &HistoryMetadata, sha: &str, position: usize) -> Result<(), String> {
@@ -121,7 +159,9 @@ pub fn apply_history_action(root: &Path, branch: &str, head: &str, sha: &str, ac
 		if repo.state().is_some() {
 			return Err("Finish the current Git operation first.".into());
 		}
-		if current.files.values().any(|kind| kind != "untracked") {
+		// Creating a branch at HEAD keeps both the index and the worktree intact.
+		let at_tip: bool = matches!(action, HistoryAction::Branch { .. }) && sha == head;
+		if !at_tip && current.files.values().any(|kind| kind != "untracked") {
 			return Err("Commit or stash tracked changes before changing history.".into());
 		}
 	}

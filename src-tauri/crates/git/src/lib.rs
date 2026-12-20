@@ -1,4 +1,5 @@
 pub mod workspace;
+pub mod watch;
 
 use gix::{credentials::{helper::Action, protocol::Outcome}, sec::identity::Credentials};
 use prodash::{progress::{Key, Task}, tree::Root};

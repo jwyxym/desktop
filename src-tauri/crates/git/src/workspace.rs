@@ -28,8 +28,13 @@ pub fn origin_url(root: &Path) -> Result<String, String> {
 
 /// Group GitHub repositories without sending remote URLs or credentials to the UI.
 pub fn github_repository(path: &Path) -> Option<String> {
+	github_remote(path, "origin")
+}
+
+pub fn github_remote(path: &Path, source: &str) -> Option<String> {
+	if !matches!(source, "origin" | "upstream") { return None; }
 	let repo: Repository = gix::open(path).ok()?;
-	let remote: gix::Remote<'_> = repo.find_remote("origin").ok()?;
+	let remote: gix::Remote<'_> = repo.find_remote(source).ok()?;
 	let url: &gix::Url = remote.url(gix::remote::Direction::Fetch)?;
 	if !url.host()?.eq_ignore_ascii_case("github.com") {
 		return None;
@@ -54,11 +59,21 @@ pub struct Workspace {
 	branches: Vec<String>,
 	remotes: Vec<String>,
 	metadata: HistoryMetadata,
+	stash: Option<String>,
+	merge: Option<conflicts::MergeState>,
 }
 
+pub mod conflicts;
+pub mod delete_branch;
+mod branches;
+pub use branches::{BranchInfo, SwitchRequest, branch_info, restore_stash, switch_branch};
 mod history;
+mod discard;
+pub use discard::discard_changes;
+pub mod tags;
+pub mod push;
 use history::HistoryMetadata;
-pub use history::{HistoryAction, apply_history_action};
+pub use history::{HistoryAction, apply_history_action, undo_commit};
 
 fn inspect(repo: &Repository, include_history: bool) -> gix::Result<Workspace> {
 	let head: Option<String> = repo.head()?.id().map(|id| id.to_string());
@@ -109,28 +124,12 @@ fn inspect(repo: &Repository, include_history: bool) -> gix::Result<Workspace> {
 			remotes.push(reference.name().shorten().to_string());
 		}
 	}
-	Ok(Workspace { branch, head, files, history, branches, remotes, metadata })
-}
-
-pub fn switch_branch(root: &Path, target: &str, remote: bool) -> Result<(), String> {
-	let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
-	let current: Workspace = inspect(&repo, false).map_err(|error| error.to_string())?;
-	let candidates: &[String] = if remote { &current.remotes } else { &current.branches };
-	if !candidates.iter().any(|name| name == target) {
-		return Err("This branch no longer exists. Refresh the repository.".into());
-	}
-	let mut command: Command = git(root);
-	command.args(["switch", "--no-guess", "--no-overwrite-ignore"]);
-	if remote {
-		command.args(["--track", "--"]).arg(format!("refs/remotes/{target}"));
+	let stash: Option<String> = if include_history && repo.try_find_reference("refs/stash")?.is_some() {
+		repo.workdir().and_then(|root| branches::latest(root, &branch).ok().flatten())
 	} else {
-		command.args(["--", target]);
-	}
-	let output: Output = command.output().map_err(|error| format!("Cannot start Git: {error}"))?;
-	if !output.status.success() {
-		return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-	}
-	Ok(())
+		None
+	};
+	Ok(Workspace { branch, head, files, history, branches, remotes, metadata, stash, merge: None })
 }
 
 /// Merge an existing local or remote-tracking ref without switching or fetching.
@@ -156,7 +155,7 @@ pub fn merge_branch(root: &Path, branch: &str, head: &str, source: &str, remote:
 	if !output.status.success() {
 		let details: String = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 		if repo.git_dir().join("MERGE_HEAD").exists() {
-			return Err(format!("Merge in progress. Resolve conflicts in Git or run git merge --abort.\n{}", details.trim()));
+			if !conflicts::unmerged(root)?.is_empty() { return Ok(String::new()); }
 		}
 		return Err(details.trim().to_owned());
 	}
@@ -169,14 +168,25 @@ pub fn merge_branch(root: &Path, branch: &str, head: &str, source: &str, remote:
 
 pub fn snapshot(root: &Path) -> Result<Workspace, String> {
 	let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
-	inspect(&repo, true).map_err(|error| error.to_string())
+	let mut current: Workspace = inspect(&repo, true).map_err(|error| error.to_string())?;
+	current.merge = conflicts::state(root, &repo)?;
+	if let Some(merge) = &current.merge {
+		for name in merge.files.keys() { current.files.insert(name.clone(), "conflict".into()); }
+	}
+	Ok(current)
 }
 
 fn git(root: &Path) -> Command {
+	let mut command: Command = git_command(root);
+	command.arg("--literal-pathspecs");
+	command
+}
+
+fn git_command(root: &Path) -> Command {
 	let mut command: Command = Command::new("git");
 	#[cfg(windows)]
 	command.creation_flags(0x08000000);
-	command.current_dir(root).args(["--no-pager", "--literal-pathspecs", "-c", "color.ui=false"])
+	command.current_dir(root).args(["--no-pager", "-c", "color.ui=false"])
 		.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
 	command
 }
@@ -197,7 +207,7 @@ pub fn preview(root: &Path, file: Option<String>, revision: Option<String>) -> R
 		let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
 		let tracked: bool = git(root).args(["ls-files", "--error-unmatch", "--", &name])
 			.output().map_err(|error| error.to_string())?.status.success();
-		command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames"]);
+		command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]);
 		if !tracked && root.join(path).is_file() {
 			command.args(["--no-index", "--", "/dev/null", &name]);
 		} else if repo.head().map_err(|error| error.to_string())?.id().is_some() {
@@ -226,11 +236,14 @@ pub fn preview(root: &Path, file: Option<String>, revision: Option<String>) -> R
 
 // NUL-delimited literal paths also avoid Windows' command-line length limit.
 fn with_paths(command: &mut Command, paths: &[String]) -> Result<(), String> {
-	let mut child: Child = command.args(["--pathspec-from-file=-", "--pathspec-file-nul"])
+	with_input(command.args(["--pathspec-from-file=-", "--pathspec-file-nul"]), &(paths.join("\0") + "\0"))
+}
+
+fn with_input(command: &mut Command, payload: &str) -> Result<(), String> {
+	let mut child: Child = command
 		.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
 		.spawn().map_err(|error| format!("Cannot start Git: {error}"))?;
 	let mut input: ChildStdin = child.stdin.take().ok_or("Cannot send Git file selection")?;
-	let payload: String = paths.join("\0") + "\0";
 	let sent: std::io::Result<()> = input.write_all(payload.as_bytes());
 	drop(input);
 	let result: Output = child.wait_with_output().map_err(|error| error.to_string())?;
@@ -245,6 +258,7 @@ pub fn commit(root: &Path, branch: String, head: Option<String>, paths: Vec<Stri
 		return Err("Select files and enter a summary.".into());
 	}
 	let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
+	if repo.git_dir().join("MERGE_HEAD").exists() { return Err("Finish the merge in View conflicts.".into()); }
 	let current: Workspace = inspect(&repo, false).map_err(|error| error.to_string())?;
 	if current.branch != branch || current.head != head {
 		return Err("HEAD changed. Refresh and review the selection.".into());

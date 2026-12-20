@@ -4,8 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 dunce = "1"
 gix = { version = "0.91", features = ["blocking-network-client", "blocking-http-transport-curl-openssl"] }
 prodash = "31"
+notify = "8.2"
 same-file = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }

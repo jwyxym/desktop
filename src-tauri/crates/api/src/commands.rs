@@ -1,4 +1,5 @@
 use std::{
+	collections::BTreeMap,
 	env,
 	num::NonZeroU32,
 	path::{Path, PathBuf},
@@ -8,21 +9,38 @@ use std::{
 };
 
 use desktop_db::Database;
-use desktop_git::{CloneJob, CloneProgress, workspace::{self, HistoryAction, Workspace}};
+use desktop_git::{CloneJob, CloneProgress, watch::{self, RepositoryWatcher}, workspace::{self, HistoryAction, Workspace, push::{self, PushRequest, PushStatus}, tags::{TagList, TagSource}}};
 use tokio::{task::{self, JoinHandle}, time::{self, Interval}};
 use rfd::{AsyncFileDialog, FileHandle};
 use desktop_gh::{RepositorySecrets, SecretInfo, auth::{self, Login}};
-use tauri::{State, WebviewWindow, ipc::Channel, menu::{Menu, PredefinedMenuItem}};
+use tauri::{Emitter, State, WebviewWindow, ipc::Channel};
+
+#[derive(Default)]
+pub struct ActiveWatch(Mutex<Option<(String, Option<RepositoryWatcher>)>>);
 
 #[tauri::command]
-pub fn edit_context_menu(window: WebviewWindow) -> tauri::Result<()> {
-	let menu: Menu<_> = Menu::with_items(&window, &[
-		&PredefinedMenuItem::cut(&window, None)?,
-		&PredefinedMenuItem::copy(&window, None)?,
-		&PredefinedMenuItem::paste(&window, None)?,
-		&PredefinedMenuItem::select_all(&window, None)?,
-	])?;
-	window.popup_menu(&menu)
+pub async fn watch_repository(window: WebviewWindow, state: State<'_, ActiveWatch>, path: PathBuf, id: String) -> Result<(), String> {
+	// Reserve the subscription before opening the repository. A later switch or
+	// cancellation must win even if the original watcher takes longer to start.
+	*state.0.lock().map_err(|_| "Watcher unavailable")? = Some((id.clone(), None));
+	let subscription: String = id.clone();
+	let watcher: RepositoryWatcher = in_repository(path, move |root| {
+		watch::start(&root, move |refs| {
+			let _ = window.emit("repository-changed", (&subscription, refs));
+		})
+	}).await?;
+	let mut active: MutexGuard<'_, Option<(String, Option<RepositoryWatcher>)>> = state.0.lock().map_err(|_| "Watcher unavailable")?;
+	if let Some((current, slot)) = active.as_mut() {
+		if *current == id { *slot = Some(watcher); }
+	}
+	Ok(())
+}
+
+#[tauri::command]
+pub async fn unwatch_repository(state: State<'_, ActiveWatch>, id: String) -> Result<(), String> {
+	let mut active: MutexGuard<'_, Option<(String, Option<RepositoryWatcher>)>> = state.0.lock().map_err(|_| "Watcher unavailable")?;
+	if active.as_ref().is_some_and(|(current, _)| *current == id) { *active = None; }
+	Ok(())
 }
 
 #[tauri::command]
@@ -62,6 +80,48 @@ where
 }
 
 #[tauri::command]
+pub async fn push_status(path: PathBuf) -> Result<Option<PushStatus>, String> {
+	in_repository(path, |root| push::inspect(&root, &get_proxy()?, auth::token, None)).await
+}
+
+#[tauri::command]
+pub async fn push_repository(path: PathBuf, request: PushRequest) -> Result<(), String> {
+	in_repository(path, move |root| push::inspect(&root, &get_proxy()?, auth::token, Some(request)).map(|_| ())).await
+}
+
+#[tauri::command]
+pub async fn commit_tags(path: PathBuf, sha: String, source: String) -> Result<Option<TagList>, String> {
+	in_repository(path, move |root| {
+		let proxy: String = if source == "local" { String::new() } else { get_proxy()? };
+		TagSource::open(&root, &source, &proxy, auth::token)?.map(|location| location.list(&sha)).transpose()
+	}).await
+}
+
+#[tauri::command]
+pub async fn delete_tag(path: PathBuf, sha: String, source: String, name: String, oid: String, destination: String) -> Result<(), String> {
+	in_repository(path, move |root| {
+		let proxy: String = if source == "local" { String::new() } else { get_proxy()? };
+		let location: TagSource<'_> = TagSource::open(&root, &source, &proxy, auth::token)?.ok_or("Remote no longer configured.")?;
+		location.delete(&sha, &name, &oid, &destination)
+	}).await
+}
+
+#[tauri::command]
+pub async fn undo_commit(path: PathBuf, branch: String, head: String, offline: bool) -> Result<(String, String), String> {
+	in_repository(path, move |root| {
+		// Local HEAD, branch, remote-tracking refs and index are always checked by undo_commit.
+		if !offline {
+			if let Some(status) = push::inspect(&root, &get_proxy()?, auth::token, None)? {
+				if !status.is_unpushed(&head) {
+					return Err("This commit is no longer pending push. Refresh the repository.".into());
+				}
+			}
+		}
+		workspace::undo_commit(&root, &branch, &head)
+	}).await
+}
+
+#[tauri::command]
 pub async fn history_action(path: PathBuf, branch: String, head: String, sha: String, action: HistoryAction) -> Result<(), String> {
 	in_repository(path, move |root| workspace::apply_history_action(&root, &branch, &head, &sha, action)).await
 }
@@ -96,7 +156,7 @@ fn valid_editor(path: &Path) -> bool {
 }
 
 #[tauri::command]
-pub async fn open_in_editor(path: PathBuf, choose: bool) -> Result<(), String> {
+pub async fn open_in_editor(path: PathBuf, choose: bool, file: Option<String>) -> Result<(), String> {
 	let saved: Option<PathBuf> = if choose {
 		None
 	} else {
@@ -117,7 +177,11 @@ pub async fn open_in_editor(path: PathBuf, choose: bool) -> Result<(), String> {
 		if !valid_editor(&editor) {
 			return Err("Choose an existing editor .exe file.".into());
 		}
-		Command::new(&editor).arg(root).spawn().map_err(|error| format!("Cannot start editor: {error}"))?;
+		let target: PathBuf = match file {
+			Some(name) => workspace::conflicts::editor_path(&root, &name)?,
+			None => root,
+		};
+		Command::new(&editor).arg(target).spawn().map_err(|error| format!("Cannot start editor: {error}"))?;
 		if remember {
 			Database::open_local()?.save_editor(editor.to_str().ok_or("Invalid editor path.")?)
 				.map_err(|error| error.to_string())?;
@@ -132,8 +196,54 @@ pub async fn merge_branch(path: PathBuf, branch: String, head: String, source: S
 }
 
 #[tauri::command]
-pub async fn switch_branch(path: PathBuf, target: String, remote: bool) -> Result<(), String> {
-	in_repository(path, move |root| workspace::switch_branch(&root, &target, remote)).await
+pub async fn resolve_merge(
+	path: PathBuf, branch: String, head: String, incoming: String, action: workspace::conflicts::Resolution, file: Option<String>,
+) -> Result<(), String> {
+	in_repository(path, move |root| workspace::conflicts::resolve(&root, &branch, &head, &incoming, action, file)).await
+}
+
+#[tauri::command]
+pub async fn preview_branch_deletion(path: PathBuf, name: String, remote: bool) -> Result<workspace::delete_branch::BranchDeletion, String> {
+	in_repository(path, move |root| workspace::delete_branch::preview(&root, &name, remote)).await
+}
+
+#[tauri::command]
+pub async fn delete_branch(path: PathBuf, request: workspace::delete_branch::BranchDeletion, delete_remote: bool, force: bool) -> Result<(), String> {
+	in_repository(path, move |root| workspace::delete_branch::delete(&root, request, delete_remote, force, get_proxy, auth::token)).await
+}
+
+#[tauri::command]
+pub async fn branch_info(path: PathBuf) -> Result<workspace::BranchInfo, String> {
+	in_repository(path, |root| workspace::branch_info(&root)).await
+}
+
+#[tauri::command]
+pub async fn list_pull_requests(path: PathBuf, source: String) -> Result<Vec<desktop_gh::PullRequest>, String> {
+	let repo: String = in_repository(path, move |root| workspace::github_remote(&root, &source).ok_or("No GitHub remote.".into())).await?;
+	desktop_gh::pulls(&repo, &get_proxy()?).await
+}
+
+#[tauri::command]
+pub async fn create_pull_request(path: PathBuf, source: String, branch: String) -> Result<(), String> {
+	in_repository(path, move |root| {
+		let repo: String = workspace::github_remote(&root, &source).ok_or("No GitHub remote.")?;
+		let origin: String = workspace::github_repository(&root).unwrap_or_else(|| repo.clone());
+		let mut url: tauri::Url = format!("https://github.com/{repo}/compare/").parse().map_err(|_| "Invalid GitHub URL.")?;
+		let target: String = if origin == repo { branch } else { format!("{}:{branch}", origin.split('/').next().unwrap_or_default()) };
+		url.path_segments_mut().map_err(|_| "Invalid GitHub URL.")?.pop_if_empty().push(&target);
+		url.set_query(Some("expand=1"));
+		open::that(url.as_str()).map_err(|error| error.to_string())
+	}).await
+}
+
+#[tauri::command]
+pub async fn switch_branch(path: PathBuf, request: workspace::SwitchRequest) -> Result<(), String> {
+	in_repository(path, move |root| workspace::switch_branch(&root, request, get_proxy, auth::token)).await
+}
+
+#[tauri::command]
+pub async fn restore_stash(path: PathBuf, branch: String, head: String, id: String) -> Result<(), String> {
+	in_repository(path, move |root| workspace::restore_stash(&root, &branch, &head, &id)).await
 }
 
 #[tauri::command]
@@ -168,6 +278,13 @@ pub async fn select_repository(path: String, replacement: Option<PathBuf>) -> Re
 #[tauri::command]
 pub async fn repository_diff(path: PathBuf, file: Option<String>, revision: Option<String>) -> Result<String, String> {
 	in_repository(path, move |root| workspace::preview(&root, file, revision)).await
+}
+
+#[tauri::command]
+pub async fn discard_changes(
+	path: PathBuf, branch: String, head: Option<String>, files: BTreeMap<String, String>, line: Option<(usize, String)>,
+) -> Result<(), String> {
+	in_repository(path, move |root| workspace::discard_changes(&root, &branch, head, files, line)).await
 }
 
 #[tauri::command]
@@ -339,6 +456,16 @@ pub fn github_page(page: String) -> Result<(), String> {
 		_ => return Err("Unknown page.".into()),
 	};
 	open::that(url).map_err(|_| "Could not open the browser.".into())
+}
+
+#[tauri::command]
+pub fn get_discard_confirmations() -> Result<BTreeMap<String, bool>, String> {
+	Database::open_local()?.discard_confirmations().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn save_discard_confirmations(line: bool, file: bool, all: bool) -> Result<(), String> {
+	Database::open_local()?.save_discard_confirmations(line, file, all).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

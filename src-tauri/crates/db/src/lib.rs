@@ -1,4 +1,5 @@
 use std::{
+	collections::BTreeMap,
 	env, fs,
 	path::{Path, PathBuf},
 };
@@ -29,6 +30,26 @@ impl Database {
 			CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);",
 		)?;
 		Ok(Self { connection })
+	}
+
+	pub fn discard_confirmations(&self) -> Result<BTreeMap<String, bool>> {
+		let mut settings: BTreeMap<String, bool> = BTreeMap::new();
+		for scope in ["line", "file", "all"] {
+			let value: Option<String> = self.connection.query_row(
+				"SELECT value FROM settings WHERE key = 'confirm_discard_' || ?1", [scope], |row| row.get(0),
+			).optional()?;
+			settings.insert(scope.into(), value.as_deref() != Some("0"));
+		}
+		Ok(settings)
+	}
+
+	pub fn save_discard_confirmations(&self, line: bool, file: bool, all: bool) -> Result<()> {
+		self.connection.execute(
+			"INSERT OR REPLACE INTO settings (key, value) VALUES
+			('confirm_discard_line', ?1), ('confirm_discard_file', ?2), ('confirm_discard_all', ?3)",
+			[line, file, all],
+		)?;
+		Ok(())
 	}
 
 	pub fn proxy(&self) -> Result<Option<String>> {

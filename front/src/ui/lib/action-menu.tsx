@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 export interface MenuAction {
 	label : string;
@@ -37,12 +36,7 @@ export const ActionMenu = () : React.JSX.Element | null => {
 		const outside = (event : PointerEvent) : void => {
 			if (!menu.current?.contains(event.target as Node)) close();
 		};
-		const context = (event : MouseEvent) : void => {
-			event.preventDefault();
-			if (event.target instanceof Element && event.target.closest("input, textarea, .selectable-text")) {
-				void invoke("edit_context_menu").catch((reason : unknown) : void => setError(String(reason)));
-			}
-		};
+		const context = (event : MouseEvent) : void => event.preventDefault();
 		window.addEventListener("desktop-menu", show);
 		window.addEventListener("blur", close);
 		window.addEventListener("resize", close);

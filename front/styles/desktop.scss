@@ -19,6 +19,12 @@
 @import 'ui/toolbar/button';
 @import 'ui/tab-bar';
 @import 'ui/repository';
+@import 'ui/changes/undo-commit';
+
+#undo-commit-dialog {
+	overflow-wrap: anywhere;
+	[role="alert"] { color: var(--color-deleted); }
+}
 
 .clone-progress {
 	progress {
@@ -134,13 +140,37 @@ dialog.github-login {
 	.dialog-content button + button { margin-left: var(--spacing); }
 }
 
+dialog#desktop-settings {
+	width: min(440px, 90vw);
+	label { display: flex; align-items: center; gap: var(--spacing); padding: var(--spacing-half) 0; }
+	small { color: var(--text-secondary-color); }
+	[role="alert"] { color: var(--color-deleted); overflow-wrap: anywhere; }
+}
+
 dialog#proxy-settings {
 	width: 400px;
 	#proxy-hint { color: var(--text-secondary-color); }
 	[role="alert"] { color: var(--color-deleted); overflow-wrap: anywhere; }
 }
 
-dialog.github-login, dialog#proxy-settings {
+dialog#push-repository {
+	width: 470px;
+	overflow-wrap: anywhere;
+	label { display: flex; align-items: center; gap: var(--spacing); padding: var(--spacing-half) 0; }
+	.push-tags { max-height: 32vh; overflow: auto; margin-bottom: var(--spacing); }
+	small { color: var(--text-secondary-color); }
+	[role="alert"] { color: var(--color-deleted); }
+}
+
+dialog#delete-tag {
+	width: 460px;
+	select { width: 100%; margin-bottom: var(--spacing); padding: var(--spacing-half); }
+	label { display: flex; align-items: center; gap: var(--spacing); padding-block: var(--spacing-half); }
+	small { margin-left: auto; max-width: 50%; color: var(--text-secondary-color); text-align: right; }
+	[role="alert"], .delete-confirm { color: var(--color-deleted); }
+}
+
+dialog.github-login, dialog#proxy-settings, dialog#delete-tag {
 	.dialog-footer {
 		flex-direction: row;
 		gap: var(--spacing);

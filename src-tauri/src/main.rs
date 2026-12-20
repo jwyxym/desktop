@@ -4,6 +4,7 @@ use tauri::{Manager, WindowEvent};
 fn main() {
 	tauri::Builder::default()
 		.manage(ActiveClone::default())
+		.manage(desktop_api::commands::ActiveWatch::default())
 		.on_window_event(|window, event| {
 			if let WindowEvent::CloseRequested { api, .. } = event {
 				if window.state::<ActiveClone>().cancel_on_close() {
@@ -13,6 +14,8 @@ fn main() {
 		})
 		.manage(desktop_api::Login::default())
 		.invoke_handler(tauri::generate_handler![
+			desktop_api::commands::get_discard_confirmations,
+			desktop_api::commands::save_discard_confirmations,
 			desktop_api::commands::get_proxy,
 			desktop_api::commands::save_proxy,
 			desktop_api::commands::test_proxy,
@@ -22,19 +25,33 @@ fn main() {
 			desktop_api::commands::github_sign_out,
 			desktop_api::commands::github_page,
 			desktop_api::commands::history_action,
+			desktop_api::commands::undo_commit,
+			desktop_api::commands::commit_tags,
+			desktop_api::commands::push_status,
+			desktop_api::commands::push_repository,
+			desktop_api::commands::delete_tag,
 			desktop_api::commands::view_commit_on_github,
 			desktop_api::commands::show_in_explorer,
 			desktop_api::commands::open_in_editor,
 			desktop_api::commands::repository_url,
-			desktop_api::commands::edit_context_menu,
 			desktop_api::commands::repository_groups,
 			desktop_api::commands::switch_branch,
+			desktop_api::commands::branch_info,
+			desktop_api::commands::preview_branch_deletion,
+			desktop_api::commands::delete_branch,
+			desktop_api::commands::list_pull_requests,
+			desktop_api::commands::create_pull_request,
+			desktop_api::commands::restore_stash,
 			desktop_api::commands::merge_branch,
+			desktop_api::commands::resolve_merge,
 			desktop_api::commands::remove_repository,
 			desktop_api::commands::select_repository,
 			desktop_api::commands::repository_workspace,
+			desktop_api::commands::watch_repository,
+			desktop_api::commands::unwatch_repository,
 			desktop_api::commands::repository_diff,
 			desktop_api::commands::commit_files,
+			desktop_api::commands::discard_changes,
 			desktop_api::commands::choose_existing_repository,
 			desktop_api::commands::add_existing_repository,
 			desktop_api::commands::list_repositories,

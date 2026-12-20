@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ProxySettings } from "./proxy-settings";
+import { Settings, type Confirmations } from "./settings";
 import { WindowControls } from "./window-controls";
 import { Octicon, markGithub } from "../octicons";
 import { showMenu } from "../lib/action-menu";
@@ -13,6 +14,8 @@ import { repositoryMenu } from "../repositories-list/repositories-list";
 import type { RepositoryActions } from "../no-repositories/no-repositories-view";
 
 interface Props extends RepositoryActions {
+	confirmations : Confirmations;
+	onConfirmations : (values : Confirmations) => void;
 	selected : string | null;
 	account : string | null;
 	onAccount : (name : string | null) => void;
@@ -21,7 +24,9 @@ interface Props extends RepositoryActions {
 export const TitleBar = (props : Props) : React.JSX.Element => {
 	const { selected, account, onAccount } = props;
 	const [proxyOpen, setProxyOpen] = useState<boolean>(false);
+	const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 	const [dialog, setDialog] = useState<boolean>(false);
+	const [rejected, setRejected] = useState<boolean>(false);
 	const [busy, setBusy] = useState<boolean>(false);
 	const [code, setCode] = useState<string>("");
 	const [error, setError] = useState<string>("");
@@ -29,6 +34,21 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 	useEffect(() : void => {
 		invoke<string | null>("github_account").then(onAccount).catch(fail);
 	}, [onAccount]);
+	useEffect(() : (() => void) => {
+		const invalid = () : void => setRejected(true);
+		const retry = () : void => setDialog(true);
+		window.addEventListener("github-auth-rejected", invalid);
+		window.addEventListener("github-reauthorize", retry);
+		return () : void => {
+			window.removeEventListener("github-auth-rejected", invalid);
+			window.removeEventListener("github-reauthorize", retry);
+		};
+	}, []);
+	const updateAccount = (name : string | null) : void => {
+		setRejected(false);
+		onAccount(name);
+		window.dispatchEvent(new Event("github-auth-changed"));
+	};
 	const login = async (method : string) : Promise<void> => {
 		if (busy) return;
 		setError("");
@@ -36,7 +56,7 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 		try {
 			const channel : Channel<string> = new Channel<string>();
 			channel.onmessage = (value : string) : void => setCode(value);
-			onAccount(await invoke<string>("github_login", { method, code : channel }));
+			updateAccount(await invoke<string>("github_login", { method, code : channel }));
 			setDialog(false);
 		} catch (reason : unknown) {
 			if (reason !== "Login cancelled.") fail(reason);
@@ -57,34 +77,43 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 			<button onClick={(event : React.MouseEvent) : void => showMenu(event, [
 				{ label : "Clone repository...", run : props.onClone },
 				{ label : "Add local repository...", run : props.onAdd },
+				{ label : "Settings...", separator : true, run : () : void => setSettingsOpen(true) },
 				{ label : "Proxy settings...", run : () : void => setProxyOpen(true) },
 				{ label : "Close window", separator : true, run : () : Promise<void> => getCurrentWindow().close() }
 			])}>File</button>
-			<button onMouseDown={(event : React.MouseEvent) : void => event.preventDefault()} onClick={() : Promise<void> => invoke("edit_context_menu")}>Edit</button>
 			<button disabled={!selected} onClick={(event : React.MouseEvent) : void => showMenu(event, [
 				{ label : "Changes", run : () : void => command("changes") },
 				{ label : "History", run : () : void => command("history") },
 				{ label : "Refresh", run : () : void => command("refresh") }
 			])}>View</button>
 			<button disabled={!selected} onClick={(event : React.MouseEvent) : void => { if (selected) repositoryMenu(event, selected, props); }}>Repository</button>
-			<button disabled={!selected} onClick={() : void => command("branch")}>Branch</button>
+			<button disabled={!selected} onClick={(event : React.MouseEvent) : void => showMenu(event, [
+				{ label : "New branch…", run : () : void => command("new-branch") },
+				{ label : "Switch branch…", run : () : void => command("branch") },
+			])}>Branch</button>
 			<button onClick={(event : React.MouseEvent) : void => showMenu(event, [
 				{ label : "GitHub Docs", run : () : Promise<void> => invoke("github_page", { page : "help" }) }
 			])}>Help</button>
 			<div className="drag-space" data-tauri-drag-region="" />
-			<button className="title-login" onClick={() : void => setDialog(true)}>{account ? "@" + account : "Sign in to GitHub"}</button>
+			<button className="title-login" onClick={() : void => setDialog(true)}>{rejected ? "Sign in again" : account ? "@" + account : "Sign in to GitHub"}</button>
 			<WindowControls />
 		</header>
+		{settingsOpen && <Settings confirmations={props.confirmations} onSave={props.onConfirmations}
+			close={() : void => setSettingsOpen(false)} />}
 		{proxyOpen ? <ProxySettings close={() : void => setProxyOpen(false)} /> : dialog && <DialogStackContext.Provider value={{ isTopMost : true }}>
-			<Dialog title={account ? "GitHub account" : "Sign in to GitHub"} className="github-login" onDismissed={close}>
+			<Dialog title={account && !rejected && !busy ? "GitHub account" : "Sign in to GitHub"} className="github-login" onDismissed={close}>
 				<DialogContent>
-					{account ? <p>Signed in as <strong>@{account}</strong>. Signing out removes the saved token from Desktop Rust only.</p>
+					{account && !rejected && !busy ? <>
+						<p>Saved account <strong>@{account}</strong>. Signing out removes the saved token from Desktop Rust only.</p>
+						<Button onClick={() : Promise<void> => login("oauth")}>Sign in again</Button>
+					</>
 						: busy ? code ? <>
 							<p>Enter this one-time code at github.com/login/device and authorize the app. Keep this window open.</p>
 							<p className="selectable-text device-code">{code}</p>
 							<Button onClick={() : Promise<void> => navigator.clipboard.writeText(code).catch(fail)}>Copy code</Button>
 							<Button onClick={() : Promise<void> => invoke<void>("github_page", { page : "device" }).catch(fail)}>Open GitHub</Button>
 						</> : <p role="status">Connecting to GitHub...</p> : <>
+							{rejected && <p role="alert">GitHub rejected the saved credentials. Sign in again to reconnect.</p>}
 							<p>Authorize repository access for HTTPS cloning and Actions secrets. Desktop Rust stores your token in Windows Credential Manager.</p>
 							<Button onClick={() : Promise<void> => login("oauth")}>Sign in with GitHub</Button>
 							<details><summary>Use GitHub CLI instead</summary>
@@ -99,8 +128,8 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 				</DialogContent>
 				<DialogFooter>
 					<div className="button-group">
-						{account && <Button onClick={() : void => {
-							invoke("github_sign_out").then(() : void => { onAccount(null); close(); }).catch(fail);
+						{account && !busy && <Button onClick={() : void => {
+							invoke("github_sign_out").then(() : void => { updateAccount(null); close(); }).catch(fail);
 						}}>Sign out</Button>}
 						<Button onClick={close}>{busy ? "Cancel" : "Close"}</Button>
 					</div>

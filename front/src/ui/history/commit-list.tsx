@@ -6,9 +6,13 @@ import { DialogContent } from "../dialog/content";
 import { DialogFooter } from "../dialog/footer";
 import { OkCancelButtonGroup } from "../dialog/ok-cancel-button-group";
 import { TextBox } from "../lib/text-box";
+import { DeleteTag } from "./delete-tag";
+import { Octicon, arrowUp } from "../octicons";
+import type { PushStatus } from "../push";
 
 export type Commit = [string, string, string];
 export interface HistoryMetadata {
+	undoable : boolean;
 	parents : Record<string, string[]>;
 	tags : Record<string, string[]>;
 	linear : string[];
@@ -17,9 +21,12 @@ export interface HistoryMetadata {
 }
 interface Props {
 	path : string;
+	push : PushStatus | null;
 	github : boolean;
 	selected : string | null;
 	onSelect : (sha : string) => void;
+	onUndo ?: () => void;
+	checking : boolean;
 	onRefresh : (message : string, changes : boolean) => void;
 	workspace : {
 		branch : string;
@@ -48,6 +55,7 @@ interface Selection {
 export const CommitList = (props : Props) : React.JSX.Element => {
 	const { branch, branches, head, history, metadata } = props.workspace;
 	const [selection, setSelection] = useState<Selection | null>(null);
+	const [tagCommit, setTagCommit] = useState<string | null>(null);
 	const attached : boolean = branches.includes(branch);
 	const menu = (event : React.MouseEvent, commit : Commit) : void => {
 		const [sha, title] : Commit = commit;
@@ -55,6 +63,11 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 		const choose = (kind : Kind) => () : void => setSelection({ kind, commit });
 		props.onSelect(sha);
 		showMenu(event, [
+			{ label : "Undo commit…", disabled : sha !== head || !props.onUndo,
+				hint : sha !== head ? "Only the latest commit can be undone" :
+					props.checking ? "Checking remote status. Reopen this menu after the check." :
+					!attached ? "Check out a local branch first" : "Undo the latest unpushed commit and keep your changes",
+				run : () : void => { if (sha === head) props.onUndo?.(); } },
 			{ label : labels.reset, run : choose("reset"), disabled : !attached || !metadata.resettable.includes(sha),
 				hint : "Reset only unpublished commits on the current branch" },
 			{ label : labels.checkout, run : choose("checkout"), disabled : sha === head },
@@ -63,6 +76,7 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 			{ label : labels.revert, run : choose("revert"), disabled : !attached },
 			{ label : labels.branch, run : choose("branch"), separator : true },
 			{ label : labels.tag, run : choose("tag") },
+			{ label : "Delete tag…", run : () : void => setTagCommit(sha) },
 			{ label : labels.cherry_pick, run : choose("cherry_pick"), disabled : !branches.some((name : string) : boolean => name !== branch),
 				hint : "Apply to another local branch" },
 			{ ...copyAction("Copy SHA", sha), separator : true },
@@ -77,8 +91,16 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 			{history.map((commit : Commit) : React.JSX.Element => {
 				const [sha, title, author] : Commit = commit;
 				const tags : string[] = metadata.tags[sha] ?? [];
+				const remote : string = props.push?.remote ?? "origin";
+				const pending : boolean = (props.push?.unpublished ?? metadata.unpublished).includes(sha);
+				const pendingTags : string[] = tags.filter((tag : string) : boolean => !!props.push && Object.prototype.hasOwnProperty.call(props.push.tags, tag));
+				const hint : string = [
+					pending ? "Commit not pushed to " + remote : "",
+					pendingTags.length ? "Tags not pushed to " + remote + ": " + pendingTags.join(", ") : "",
+				].filter(Boolean).join("\n");
 				return <button key={sha} className={props.selected === sha ? "current" : ""}
 					onClick={() : void => props.onSelect(sha)} onContextMenu={(event : React.MouseEvent) : void => menu(event, commit)}>
+					{hint && <i className="unpushed-indicator" role="img" aria-label={hint} title={hint}><Octicon symbol={arrowUp} /></i>}
 					<span>{title}</span>
 					{tags.length > 0 && <b className="commit-tag" title={tags.join(", ")}>{tags.join(", ")}</b>}
 					<small>{author} · {sha.slice(0, 8)}</small>
@@ -86,6 +108,10 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 			})}
 		</div>
 		{selection && <HistoryDialog {...props} {...selection} dismiss={() : void => setSelection(null)} />}
+		{tagCommit && <DeleteTag path={props.path} sha={tagCommit} dismiss={(message : string) : void => {
+			setTagCommit(null);
+			if (message) props.onRefresh(message, false);
+		}} />}
 	</>;
 };
 

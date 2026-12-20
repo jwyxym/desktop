@@ -1,5 +1,48 @@
 pub mod auth;
 
+#[derive(Deserialize, Serialize)]
+pub struct PullRequest {
+	number: u64,
+	title: String,
+	head: PullHead,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PullHead {
+	label: String,
+	sha: String,
+}
+
+pub async fn pulls(repository: &str, proxy: &str) -> Result<Vec<PullRequest>, String> {
+	let client: Client = auth::client(proxy)?;
+	let token: Option<String> = auth::token()?;
+	let mut result: Vec<PullRequest> = Vec::new();
+	for page in 1.. {
+		let mut request: RequestBuilder = client.get(format!("https://api.github.com/repos/{repository}/pulls?state=open&per_page=100&page={page}"));
+		if let Some(value) = &token { request = request.bearer_auth(value); }
+		let response: Response = request.send().await.map_err(|_| "Cannot load pull requests. Check your connection and proxy.")?;
+		if response.status().as_u16() == 401 {
+			if let Some(value) = &token {
+				let account: Response = client.get("https://api.github.com/user").bearer_auth(value)
+					.send().await.map_err(|_| "GitHub returned 401. Cannot verify the account. Check your proxy.")?;
+				if account.status().is_success() {
+					return Err("GitHub verified your account but rejected this repository request (401). Check repository access.".into());
+				}
+				if account.status().as_u16() == 401 && auth::token()? == token {
+					return Err("github_reauthentication_required".into());
+				}
+			}
+			return Err("GitHub returned 401. Check your sign-in and proxy.".into());
+		}
+		if !response.status().is_success() { return Err(format!("GitHub returned {}. Check your sign-in and repository access.", response.status())); }
+		let items: Vec<PullRequest> = response.json().await.map_err(|_| "Invalid GitHub pull request response.")?;
+		let done: bool = items.len() < 100;
+		result.extend(items);
+		if done { break; }
+	}
+	Ok(result)
+}
+
 use base64::{engine::general_purpose::STANDARD, Engine};
 use crypto_box::{aead::OsRng, PublicKey};
 use octocrab::models::repos::secrets::CreateRepositorySecret;

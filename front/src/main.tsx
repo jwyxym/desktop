@@ -13,6 +13,7 @@ import { OkCancelButtonGroup } from "./ui/dialog/ok-cancel-button-group";
 import { RepositorySecrets } from "./ui/repository-secrets";
 import { ActionMenu } from "./ui/lib/action-menu";
 import { TitleBar } from "./ui/window/title-bar";
+import type { Confirmations } from "./ui/window/settings";
 import "../styles/desktop.scss";
 
 type Action = "clone" | { path : string; target : string };
@@ -122,6 +123,11 @@ const CloneDialog = ({ close, open } : ActionProps) : React.JSX.Element => {
 };
 
 const App = () : React.JSX.Element => {
+	const [confirmations, setConfirmations] = useState<Confirmations>({ line : true, file : true, all : true });
+	useEffect(() : void => {
+		invoke<Confirmations>("get_discard_confirmations").then(setConfirmations)
+			.catch((reason : unknown) : void => setMessage("Using default discard confirmations. " + String(reason)));
+	}, []);
 	const [account, setAccount] = useState<string | null>(null);
 	const [action, setAction] = useState<Action | "add" | null>(null);
 	const [repositories, setRepositories] = useState<string[]>([]);
@@ -191,10 +197,11 @@ const App = () : React.JSX.Element => {
 		message, repositories, targets
 	};
 	return <>
-		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount} />
+		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount}
+			confirmations={confirmations} onConfirmations={setConfirmations} />
 		<ActionMenu />
 		{loading ? <p role="status">Loading repositories…</p> : selected ? <Repository key={selected} path={selected} {...actions}
-			onLocate={(folder : string) : Promise<void> => selectSaved(selected, folder)} onHome={() : void => setSelected(null)} />
+			confirmations={confirmations} onLocate={(folder : string) : Promise<void> => selectSaved(selected, folder)} onHome={() : void => setSelected(null)} />
 			: <NoRepositoriesView {...actions} />}
 		{action === "add" ? <AddExistingRepository onDismissed={() : void => setAction(null)} onAdded={select} />
 			: action === "clone" ? <CloneDialog close={close} open={open} />
