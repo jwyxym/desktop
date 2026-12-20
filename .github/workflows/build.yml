@@ -1,0 +1,103 @@
+name: build GitHub Desktop
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    
+jobs:
+  build-windows:
+    name: build-windows
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'recursive'
+    
+    - name: Install Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22.18.0'
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.99.1
+
+    - name: Rust cache
+      uses: swatinem/rust-cache@v2
+      with:
+        workspaces: './src-tauri -> target'
+
+    - name: Install wget and unzip
+      run: choco install wget unzip -y
+
+    - name: NPM Init
+      run: |
+        cd front
+        npm ci
+        npm run tauri build
+    
+    - name: Copy
+      shell: cmd
+      run: |
+        set "found_msi="
+        set "found_exe="
+        mkdir build
+
+        for %%f in (.\src-tauri\target\release\bundle\msi\*) do (
+            if not defined found_msi (
+                copy "%%f" ".\build\desktop-rs.msi"
+                set "found_msi=1"
+            )
+        )
+
+        for %%f in (.\src-tauri\target\release\bundle\nsis\*) do (
+            if not defined found_exe (
+                copy "%%f" ".\build\desktop-rs.exe"
+                set "found_exe=1"
+            )
+        )
+
+    - name: Upload File
+      uses: actions/upload-artifact@v4
+      with:
+        name: desktop-rs.exe
+        retention-days: 1
+        path: .\build\desktop-rs.exe
+
+    - name: Upload File
+      uses: actions/upload-artifact@v4
+      with:
+        name: desktop-rs.msi
+        retention-days: 1
+        path: .\build\desktop-rs.msi
+
+  create-release:
+    needs: build-windows
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-rs.*
+          path: build
+          merge-multiple: false
+
+      - name: Create release-latest
+        run: |
+          cd build
+          gh release delete release-latest --cleanup-tag -y || true
+          gh release create release-latest $(find . -type f) \
+            --target "$GITHUB_SHA" \
+            --title "release-latest" \
+            --notes "Latest build for ${{ github.ref_name }}" \
+            --latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
