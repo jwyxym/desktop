@@ -11,7 +11,7 @@ import { DialogContent } from "./dialog/content";
 import { DialogFooter } from "./dialog/footer";
 import { OkCancelButtonGroup } from "./dialog/ok-cancel-button-group";
 import { Octicon, repo, gitBranch, sync, arrowUp, triangleDown, triangleUp, diffAdded, diffModified, diffRemoved } from "./octicons";
-import { PushDialog, branchPending, type PushStatus } from "./push";
+import { PushDialog, branchPending, pushSelection, type PushStatus } from "./push";
 import { Branches } from "./branches/branches";
 import { MergeBranch } from "./branches/merge-branch";
 import { MergeConflicts, type MergeState } from "./branches/merge-conflicts";
@@ -121,6 +121,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		setFocusTarget("");
 	}, [focusTarget]);
 	const [width, setWidth] = useState<number | null>(null);
+	const [pushing, setPushing] = useState<boolean>(false);
 	const [fetching, setFetching] = useState<boolean>(false);
 	const [mergeOpen, setMergeOpen] = useState<boolean>(false);
 	const [hiddenMerge, setHiddenMerge] = useState<string | null>(null);
@@ -155,7 +156,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [undo, setUndo] = useState<Commit | null>(null);
 	const [discard, setDiscard] = useState<DiscardRequest | null>(null);
 	const [discarding, setDiscarding] = useState<boolean>(false);
-	const disabled : boolean = saving || loading || !!switching || discarding || restoring || stashing || fetching;
+	const disabled : boolean = saving || loading || !!switching || discarding || restoring || stashing || fetching || pushing;
 	const backgroundRefresh = React.useCallback((refs : boolean) : void => {
 		setRefreshing(true);
 		setRequest({ background : true, refs });
@@ -292,9 +293,9 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			</button>
 		</div>;
 	}), [visible, data, file, saving, disabled, excluded, path, requestDiscard]);
-	const stashAll = async () : Promise<void> => {
-		if (disabled || !stashRequest?.head) return;
-		const { branch, head, files } = stashRequest;
+	const stashAll = async (snapshot : Snapshot) : Promise<void> => {
+		if (disabled || !snapshot.head) return;
+		const { branch, head, files } = snapshot;
 		setStashing(true);
 		setMergeMessage("");
 		try {
@@ -369,6 +370,32 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		tagCount ? tagCount + (tagCount === 1 ? " tag" : " tags") : "",
 	].filter(Boolean).join(" · ") || push.target : "";
 	const refreshAll = () : void => { closeMenu(); setMergeMessage(""); refresh(); props.onRefresh(); };
+	const finishPush = (message ?: string) : void => {
+		setPushOpen(null);
+		if (message) { setPush(null); setMergeMessage(message); setLoading(true); refresh(); props.onRefresh(); }
+	};
+	const requestPush = async (status : PushStatus) : Promise<void> => {
+		if (disabled) return;
+		closeMenu();
+		const branch : boolean = branchPending(status);
+		const tags : string[] = Object.keys(status.tags);
+		const ask : boolean = branch ? (status.tip ? props.confirmations.push : props.confirmations.publish) : props.confirmations.pushTag;
+		if (ask || tags.length + Number(branch) !== 1) {
+			setPushOpen(status);
+			return;
+		}
+		setPushing(true);
+		setError("");
+		setMergeMessage("Pushing to " + status.remote + "...");
+		try {
+			await pushSelection(path, status, branch, tags);
+			const skipped : string = status.conflicts.length ? " Skipped conflicting tags: " + status.conflicts.join(", ") : "";
+			finishPush("Pushed to " + status.remote + "." + skipped);
+		} catch (reason : unknown) {
+			setMergeMessage(String(reason));
+			refresh();
+		} finally { setPushing(false); }
+	};
 	const undoable : Commit | undefined = !disabled && !checking && !data?.merge && data?.head &&
 		data.metadata.undoable && data.branches.includes(data.branch) && (!push || push.unpublished.includes(data.head))
 		? data.history.find(([id] : Commit) : boolean => id === data.head) : undefined;
@@ -408,7 +435,12 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						break;
 					}
 					case "commit": if (changes) await submit(); break;
-					case "stash": if (data.can_stash && !data.merge) setStashRequest(data); break;
+					case "stash":
+						if (data.can_stash && !data.merge) {
+							if (props.confirmations.stash) setStashRequest(data);
+							else await stashAll(data);
+						}
+						break;
 					case "stash-diff": if (data.stash) setOperation({ action : command }); break;
 					case "discard":
 						if (files.length && !data.merge && !Object.values(data.files).includes("conflict")) {
@@ -424,7 +456,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						break;
 					case "pr": await invoke("create_pull_request", { path, source : "origin", branch }); break;
 					case "push":
-						if (canPush && push) setPushOpen(push);
+						if (canPush && push) await requestPush(push);
 						else setMergeMessage(pushError || (checking ? "Checking push status…" : "No pending push."));
 						break;
 					case "fetch":
@@ -454,10 +486,10 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				disabled={disabled || !data}
 				ariaExpanded={menu === "branch"} onClick={() : void => { setMenu(menu === "branch" ? null : "branch"); }}><Octicon symbol={menu === "branch" ? triangleUp : triangleDown} /></ToolbarButton>
 			{canPush && push ? <>
-				<ToolbarButton title={push.tip === null ? "Publish branch" : "Push " + push.remote} description={details}
+				<ToolbarButton title={pushing ? "Pushing..." : push.tip === null ? "Publish branch" : "Push " + push.remote} description={details}
 					icon={arrowUp} tooltip={pushError ? pushError + " Showing last fetched state." :
 						checking ? "Showing last fetched state while checking the remote…" : "Push to " + push.remote + "/" + push.target} style={ToolbarButtonStyle.Subtitle}
-					disabled={disabled} onClick={() : void => { closeMenu(); setPushOpen(push); }} />
+					disabled={disabled} onClick={() : void => { void requestPush(push); }} />
 				<ToolbarButton className="refresh-push" ariaLabel="Refresh" tooltip="Refresh" icon={sync} disabled={disabled} onClick={refreshAll} />
 			</> : <ToolbarButton title={loading ? "Refreshing…" : "Refresh"} icon={sync}
 				description={checking ? "Checking remote…" : pushError ? "Remote unavailable" : push?.conflicts.length ? "Tag conflict" :
@@ -481,10 +513,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				setLoading(true);
 				refreshAll();
 			}} />}
-		{pushOpen && <PushDialog path={path} status={pushOpen} close={(message ?: string) : void => {
-			setPushOpen(null);
-			if (message) { setPush(null); setMergeMessage(message); setLoading(true); refresh(); props.onRefresh(); }
-		}} />}
+		{pushOpen && <PushDialog path={path} status={pushOpen} close={finishPush} />}
 		{menu && <>
 			<div className="flyout-cover" onClick={() : void => setMenu(null)} />
 			{menu === "repo" ? <RepositoriesList {...props} changed={files.length > 0} onClose={closeMenu}
@@ -515,7 +544,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				if (message !== undefined) { setMergeMessage(message); refresh(); }
 			}} />}
 		{stashRequest && <DialogStackContext.Provider value={{ isTopMost : true }}>
-			<Dialog id="stash-all-changes" title="Stash all changes?" onSubmit={stashAll}
+			<Dialog id="stash-all-changes" title="Stash all changes?" onSubmit={() : Promise<void> => stashAll(stashRequest)}
 				onDismissed={() : void => setStashRequest(null)} disabled={stashing} loading={stashing} dismissDisabled={stashing}>
 				<DialogContent>
 					<p>Stash all changes on <strong>{stashRequest.branch}</strong>, including unchecked and untracked files?</p>

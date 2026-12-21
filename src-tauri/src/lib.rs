@@ -16,8 +16,8 @@ pub fn run() {
 		})
 		.manage(desktop_api::Login::default())
 		.invoke_handler(tauri::generate_handler![
-			desktop_api::commands::get_discard_confirmations,
-			desktop_api::commands::save_discard_confirmations,
+			desktop_api::commands::get_confirmations,
+			desktop_api::commands::save_confirmations,
 			desktop_api::commands::get_proxy,
 			desktop_api::commands::save_proxy,
 			desktop_api::commands::test_proxy,

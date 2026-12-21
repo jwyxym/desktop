@@ -1,3 +1,4 @@
+import { ConfirmationContext, type Confirmations } from "../window/settings";
 import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "../dialog/dialog";
@@ -51,6 +52,11 @@ export const MergeConflicts = ({ path, branch, head, merge, onHide, onRefresh } 
 			setBusy(false);
 		}
 	};
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	const request = (choice : Confirmation) : void => {
+		if (choice.action === "abort" ? confirmations.abort : confirmations.resolve) setConfirm(choice);
+		else void run(choice.action, choice.file);
+	};
 	const dismiss = () : void => { if (confirm) setConfirm(null); else onHide(); };
 	return <DialogStackContext.Provider value={{ isTopMost : true }}>
 		{confirm ? <Dialog key="confirm" id="merge-confirm" type="warning" title={confirm.label + "?"}
@@ -80,8 +86,8 @@ export const MergeConflicts = ({ path, branch, head, merge, onHide, onRefresh } 
 								<div className="conflict-actions">
 									<Button size="small" onClick={() : Promise<void> => run("edit", name)}>Open in editor</Button>
 									<Button size="small" disabled={!!file.markers} onClick={() : Promise<void> => run("stage", name)}>Mark resolved</Button>
-									<Button size="small" onClick={() : void => setConfirm({ action : "ours", file : name, label : ours })}>{ours}</Button>
-									<Button size="small" onClick={() : void => setConfirm({ action : "theirs", file : name, label : theirs })}>{theirs}</Button>
+									<Button size="small" onClick={() : void => request({ action : "ours", file : name, label : ours })}>{ours}</Button>
+									<Button size="small" onClick={() : void => request({ action : "theirs", file : name, label : theirs })}>{theirs}</Button>
 								</div>
 							</>}
 						</section>;
@@ -91,7 +97,7 @@ export const MergeConflicts = ({ path, branch, head, merge, onHide, onRefresh } 
 			</DialogContent>
 			<DialogFooter>
 				<div className="conflict-actions">
-					<Button onClick={() : void => setConfirm({ action : "abort", label : "Abort merge" })}>Abort merge…</Button>
+					<Button onClick={() : void => request({ action : "abort", label : "Abort merge" })}>Abort merge…</Button>
 					<Button onClick={() : void => onRefresh()}>Refresh</Button>
 					<Button onClick={dismiss}>Hide</Button>
 					<Button className="button-component-primary" disabled={!!names.length} onClick={() : Promise<void> => run("continue")}>Continue merge</Button>

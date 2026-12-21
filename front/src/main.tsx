@@ -13,7 +13,7 @@ import { OkCancelButtonGroup } from "./ui/dialog/ok-cancel-button-group";
 import { RepositorySecrets } from "./ui/repository-secrets";
 import { ActionMenu } from "./ui/lib/action-menu";
 import { TitleBar } from "./ui/window/title-bar";
-import type { Confirmations } from "./ui/window/settings";
+import { ConfirmationContext, defaults, type Confirmations } from "./ui/window/settings";
 import "../styles/desktop.scss";
 
 type Action = "clone" | { path : string; target : string };
@@ -123,10 +123,11 @@ const CloneDialog = ({ close, open } : ActionProps) : React.JSX.Element => {
 };
 
 const App = () : React.JSX.Element => {
-	const [confirmations, setConfirmations] = useState<Confirmations>({ line : true, file : true, all : true });
+	const [confirmations, setConfirmations] = useState<Confirmations>({ ...defaults, push : true });
 	useEffect(() : void => {
-		invoke<Confirmations>("get_discard_confirmations").then(setConfirmations)
-			.catch((reason : unknown) : void => setMessage("Using default discard confirmations. " + String(reason)));
+		invoke<Partial<Confirmations>>("get_confirmations").then((saved : Partial<Confirmations>) : void =>
+			setConfirmations({ ...defaults, ...saved }))
+			.catch((reason : unknown) : void => setMessage("Settings unavailable. Confirmations are enabled. " + String(reason)));
 	}, []);
 	const [account, setAccount] = useState<string | null>(null);
 	const [action, setAction] = useState<Action | "add" | null>(null);
@@ -172,23 +173,23 @@ const App = () : React.JSX.Element => {
 		setSelected(paths[0] ?? null);
 		setMessage("");
 	};
-	const remove = async () : Promise<void> => {
-		if (!removal || removing) return;
+	const remove = async (target : string | null) : Promise<void> => {
+		if (!target || removing) return;
 		setRemoving(true);
 		try {
-			const remaining : string[] = await invoke("remove_repository", { path : removal });
+			const remaining : string[] = await invoke("remove_repository", { path : target });
 			setRepositories(remaining);
-			if (selected === removal) setSelected(remaining[0] ?? null);
+			if (selected === target) setSelected(remaining[0] ?? null);
 			setRemoval(null);
 			setMessage("");
 		} catch (reason : unknown) {
-			setRemoveError(String(reason));
+			if (removal) setRemoveError(String(reason)); else setMessage(String(reason));
 		} finally {
 			setRemoving(false);
 		}
 	};
 	const actions = {
-		onRemove : (path : string) : void => { setRemoveError(""); setRemoval(path); },
+		onRemove : (path : string) : void => { setRemoveError(""); if (confirmations.remove) setRemoval(path); else void remove(path); },
 		onClone : () : void => setAction("clone"),
 		onAdd : () : void => setAction("add"),
 		onSecret : (path : string, target : string) : void => setAction({ path, target }),
@@ -196,7 +197,7 @@ const App = () : React.JSX.Element => {
 		onOpen : (path : string) : void => { selectSaved(path).catch((error : unknown) : void => setMessage(String(error))); },
 		message, repositories, targets
 	};
-	return <>
+	return <ConfirmationContext.Provider value={confirmations}>
 		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount} onCreated={select}
 			confirmations={confirmations} onConfirmations={setConfirmations} />
 		<ActionMenu />
@@ -209,7 +210,7 @@ const App = () : React.JSX.Element => {
 		{removal && <DialogStackContext.Provider value={{ isTopMost : true }}>
 			<Dialog id="confirm-remove-repository" title="Remove repository" type="warning"
 				disabled={removing} loading={removing} dismissDisabled={removing}
-				onDismissed={() : void => setRemoval(null)} onSubmit={remove}>
+				onDismissed={() : void => setRemoval(null)} onSubmit={() : Promise<void> => remove(removal)}>
 				<DialogContent>
 					<p>Remove this repository from Desktop Rust?</p>
 					<p className="selectable-text">{removal}</p>
@@ -219,7 +220,7 @@ const App = () : React.JSX.Element => {
 				<DialogFooter><OkCancelButtonGroup okButtonText="Remove" okButtonDisabled={removing} cancelButtonDisabled={removing} /></DialogFooter>
 			</Dialog>
 		</DialogStackContext.Provider>}
-	</>;
+	</ConfirmationContext.Provider>;
 };
 
 const theme : MediaQueryList = window.matchMedia("(prefers-color-scheme: dark)");

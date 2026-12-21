@@ -1,3 +1,4 @@
+import { ConfirmationContext, type Confirmations } from "./window/settings";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "./dialog/dialog";
@@ -64,16 +65,19 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 		setItems(null);
 		setRevision((previous : number) : number => previous + 1);
 	};
-	const save = async () : Promise<void> => {
-		if (busy || loading || list || !valid || duplicate || (!deleting && !value)) return;
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	const save = async (selected ?: string) : Promise<void> => {
+		if (busy || loading || (selected === undefined && (list || !valid || duplicate || (!deleting && !value)))) return;
+		const remove : boolean = deleting || selected !== undefined;
+		const secret : string = selected ?? key;
 		setBusy(true);
 		setError("");
 		try {
-			const args : Record<string, string | null> = { path, target, token : credentials, name : key };
-			if (deleting) await invoke("delete_repository_secret", args);
+			const args : Record<string, string | null> = { path, target, token : credentials, name : secret };
+			if (remove) await invoke("delete_repository_secret", args);
 			else await invoke("set_repository_secret", { ...args, value });
 			change("list");
-			setNotice((deleting ? "Deleted " : "Saved ") + key + ".");
+			setNotice((remove ? "Deleted " : "Saved ") + secret + ".");
 			reload();
 		} catch (reason : unknown) {
 			setError(String(reason));
@@ -105,7 +109,10 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 								<div><strong className="selectable-text">{item.name}</strong>
 									<small>Updated {new Date(item.updated_at).toLocaleString()}</small></div>
 								<Button onClick={() : void => change("update", item.name)}>Update</Button>
-								<Button className="delete-secret" onClick={() : void => change("delete", item.name)}>Delete</Button>
+								<Button className="delete-secret" onClick={() : void => {
+									if (confirmations.secret) change("delete", item.name);
+									else void save(item.name);
+								}}>Delete</Button>
 							</li>)}
 						</ul>}
 					</>}
@@ -125,7 +132,7 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 						<Button disabled={loading || !items} onClick={() : void => change("new")}>New secret</Button>
 						<Button onClick={close}>Close</Button>
 					</> : <>
-						{deleting ? <Button className="delete-secret" onClick={save}>Delete secret</Button>
+						{deleting ? <Button className="delete-secret" onClick={() : void => { void save(); }}>Delete secret</Button>
 							: <Button type="submit" disabled={!valid || duplicate || !value}>Save secret</Button>}
 						<Button onClick={() : void => change("list")}>Cancel</Button>
 					</>}

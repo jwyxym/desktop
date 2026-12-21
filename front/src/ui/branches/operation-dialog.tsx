@@ -1,3 +1,4 @@
+import { ConfirmationContext, ImmediateAction, type Confirmations } from "../window/settings";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "../dialog/dialog";
@@ -93,6 +94,8 @@ export const OperationDialog = ({ action, path, original, workspace, onClose, on
 		} catch (reason : unknown) { setError(String(reason)); }
 		finally { setBusy(false); }
 	};
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	if ((action === "pull" || action === "update") && !confirmations[action] && (ready || busy) && !error) return <ImmediateAction submit={submit} />;
 	return <DialogStackContext.Provider value={{ isTopMost : true }}>
 		<Dialog id={action} className="repository-operation" title={titles[action]} onDismissed={() : void => onClose()}
 			onSubmit={submit} disabled={busy} loading={busy} dismissDisabled={busy}>

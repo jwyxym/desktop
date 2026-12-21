@@ -4,7 +4,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, OptionalExtension, Result};
+use rusqlite::{Connection, OptionalExtension, Result, Rows, Statement, Transaction, params};
 
 /// Application database; authentication secrets belong in a system credential store.
 pub struct Database {
@@ -32,24 +32,31 @@ impl Database {
 		Ok(Self { connection })
 	}
 
-	pub fn discard_confirmations(&self) -> Result<BTreeMap<String, bool>> {
+	pub fn confirmations(&self) -> Result<BTreeMap<String, bool>> {
+		let mut statement: Statement<'_> = self.connection.prepare(
+			"SELECT substr(key, 9), value FROM settings WHERE key GLOB 'confirm_*' AND value IN ('0', '1')",
+		)?;
 		let mut settings: BTreeMap<String, bool> = BTreeMap::new();
-		for scope in ["line", "file", "all"] {
-			let value: Option<String> = self.connection.query_row(
-				"SELECT value FROM settings WHERE key = 'confirm_discard_' || ?1", [scope], |row| row.get(0),
-			).optional()?;
-			settings.insert(scope.into(), value.as_deref() != Some("0"));
+		let mut rows: Rows<'_> = statement.query([])?;
+		while let Some(row) = rows.next()? {
+			let key: String = row.get(0)?;
+			let value: String = row.get(1)?;
+			settings.insert(key.strip_prefix("discard_").unwrap_or(&key).into(), value == "1");
 		}
 		Ok(settings)
 	}
 
-	pub fn save_discard_confirmations(&self, line: bool, file: bool, all: bool) -> Result<()> {
-		self.connection.execute(
-			"INSERT OR REPLACE INTO settings (key, value) VALUES
-			('confirm_discard_line', ?1), ('confirm_discard_file', ?2), ('confirm_discard_all', ?3)",
-			[line, file, all],
-		)?;
-		Ok(())
+	pub fn save_confirmations(&mut self, values: BTreeMap<String, bool>) -> Result<()> {
+		let transaction: Transaction<'_> = self.connection.transaction()?;
+		for (key, value) in values {
+			let prefix: &str = match key.as_str() {
+				"line" | "file" | "all" => "confirm_discard_",
+				_ => "confirm_",
+			};
+			transaction.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+				params![format!("{prefix}{key}"), value])?;
+		}
+		transaction.commit()
 	}
 
 	pub fn proxy(&self) -> Result<Option<String>> {
@@ -82,7 +89,7 @@ impl Database {
 	}
 
 	fn activate(&mut self, path: &str, saved: Option<&str>) -> Result<()> {
-		let tx: rusqlite::Transaction<'_> = self.connection.transaction()?;
+		let tx: Transaction<'_> = self.connection.transaction()?;
 		if let Some(previous) = saved {
 			tx.query_row("SELECT 1 FROM repositories WHERE path = ?1", [previous], |_| Ok(()))?;
 			if previous != path {
@@ -98,7 +105,7 @@ impl Database {
 
 	/// Forget a saved path, even if the directory has already moved.
 	pub fn remove_repository(&mut self, path: &str) -> Result<Vec<String>> {
-		let tx: rusqlite::Transaction<'_> = self.connection.transaction()?;
+		let tx: Transaction<'_> = self.connection.transaction()?;
 		tx.execute("DELETE FROM repositories WHERE path = ?1", [path])?;
 		tx.execute("DELETE FROM active_repository WHERE path = ?1", [path])?;
 		tx.execute("DELETE FROM recent_repositories WHERE path = ?1", [path])?;
@@ -114,7 +121,7 @@ impl Database {
 
 	/// Return previously saved repository paths.
 	pub fn repositories(&self) -> Result<Vec<String>> {
-		let mut statement: rusqlite::Statement<'_> = self.connection.prepare(
+		let mut statement: Statement<'_> = self.connection.prepare(
 			"SELECT path FROM repositories LEFT JOIN recent_repositories USING (path)
 			 ORDER BY path = (SELECT path FROM active_repository WHERE id = 1) DESC, recent_repositories.id DESC, path"
 		)?;

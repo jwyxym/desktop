@@ -1,3 +1,4 @@
+import { ConfirmationContext, ImmediateAction, type Confirmations } from "../window/settings";
 import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { copyAction, showMenu } from "../lib/action-menu";
@@ -151,6 +152,8 @@ const HistoryDialog = ({ path, workspace, kind, commit, dismiss, onRefresh } : P
 			dismiss();
 		}
 	};
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	if ((kind === "checkout" || kind === "reset" || kind === "revert") && !merge && !confirmations[kind]) return <ImmediateAction submit={submit} />;
 	return <DialogStackContext.Provider value={{ isTopMost : true }}>
 		<Dialog id="history-operation" title={labels[kind].replace("…", "")} onDismissed={dismiss} onSubmit={submit}
 			disabled={busy} dismissDisabled={busy} loading={busy} type={kind === "reset" || kind === "reorder" ? "warning" : "normal"}>

@@ -530,13 +530,13 @@ pub fn github_page(page: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_discard_confirmations() -> Result<BTreeMap<String, bool>, String> {
-	Database::open_local()?.discard_confirmations().map_err(|error| error.to_string())
+pub fn get_confirmations() -> Result<BTreeMap<String, bool>, String> {
+	Database::open_local()?.confirmations().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn save_discard_confirmations(line: bool, file: bool, all: bool) -> Result<(), String> {
-	Database::open_local()?.save_discard_confirmations(line, file, all).map_err(|error| error.to_string())
+pub fn save_confirmations(values: BTreeMap<String, bool>) -> Result<(), String> {
+	Database::open_local()?.save_confirmations(values).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

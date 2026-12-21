@@ -142,6 +142,14 @@ dialog.github-login {
 
 dialog#desktop-settings {
 	width: min(440px, 90vw);
+	.confirmation-options {
+		max-height: 50vh;
+		overflow-y: auto;
+		padding-right: var(--spacing);
+		strong { display: block; margin: var(--spacing) 0 var(--spacing-half); }
+		strong:first-child { margin-top: 0; }
+		input { flex-shrink: 0; }
+	}
 	label { display: flex; align-items: center; gap: var(--spacing); padding: var(--spacing-half) 0; }
 	small { color: var(--text-secondary-color); }
 	[role="alert"] { color: var(--color-deleted); overflow-wrap: anywhere; }

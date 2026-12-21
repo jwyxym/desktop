@@ -1,3 +1,4 @@
+import { ConfirmationContext, ImmediateAction, type Confirmations } from "../window/settings";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "../dialog/dialog";
@@ -45,6 +46,8 @@ export const DeleteBranch = ({ path, branch, onDismiss, onFinish } : Props) : Re
 			onFinish(String(reason));
 		}
 	};
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	if (!confirmations.deleteBranch && !remote && preview && !preview.unmerged && !preview.remote) return <ImmediateAction submit={submit} />;
 	return <DialogStackContext.Provider value={{ isTopMost : true }}>
 		<Dialog id="delete-branch" title={remote ? "Delete remote branch" : "Delete branch"} type="warning"
 			onSubmit={submit} onDismissed={onDismiss} disabled={busy} dismissDisabled={busy} loading={busy}>

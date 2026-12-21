@@ -22,6 +22,12 @@ export interface PushStatus {
 
 export const branchPending = (status : PushStatus) : boolean => !status.blocked && status.tip !== status.head;
 
+export const pushSelection = async (path : string, status : PushStatus, branch : boolean, tags : string[]) : Promise<void> => {
+	const { head, branch : local, target, destination, tip } = status;
+	const selected : Record<string, string> = Object.fromEntries(tags.map((name : string) : [string, string] => [name, status.tags[name]]));
+	await invoke("push_repository", { path, request : { head, branch : local, target, destination, tip, include_branch : branch, tags : selected } });
+};
+
 interface Props {
 	path : string;
 	status : PushStatus;
@@ -40,9 +46,7 @@ export const PushDialog = ({ path, status, close } : Props) : React.JSX.Element 
 		setBusy(true);
 		setError("");
 		try {
-			const { head, branch : local, target, destination, tip } = status;
-			const selected : Record<string, string> = Object.fromEntries(tags.map((name : string) : [string, string] => [name, status.tags[name]]));
-			await invoke("push_repository", { path, request : { head, branch : local, target, destination, tip, include_branch : branch, tags : selected } });
+			await pushSelection(path, status, branch, tags);
 			close("Pushed to " + status.remote + ".");
 		} catch (reason : unknown) {
 			setError(String(reason));

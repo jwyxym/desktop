@@ -1,3 +1,4 @@
+import { ConfirmationContext, ImmediateAction, type Confirmations } from "../window/settings";
 import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "../lib/button";
@@ -50,6 +51,8 @@ export const UndoDialog = (props : UndoDialogProps) : React.JSX.Element => {
 			setBusy(false);
 		}
 	};
+	const confirmations : Confirmations = React.useContext(ConfirmationContext);
+	if (!confirmations.undo && !error) return <ImmediateAction submit={submit} />;
 	return <DialogStackContext.Provider value={{ isTopMost : true }}>
 		<Dialog id="undo-commit-dialog" title="Undo commit?" type="warning" onSubmit={submit} onDismissed={props.onDismiss}
 			loading={busy} disabled={busy} dismissDisabled={busy}>
