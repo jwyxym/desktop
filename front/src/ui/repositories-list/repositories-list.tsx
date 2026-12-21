@@ -6,8 +6,8 @@ import { Button } from "../lib/button";
 import { TextBox } from "../lib/text-box";
 import { Octicon, repo, search, triangleDown } from "../octicons";
 
-export const openInEditor = (path : string, choose : boolean = false) : Promise<void> =>
-	invoke("open_in_editor", { path, choose });
+export const openInEditor = (path : string, choose : boolean = false, file ?: string) : Promise<void> =>
+	invoke("open_in_editor", { path, choose, file });
 
 interface Props extends RepositoryActions {
 	path : string;

@@ -208,7 +208,7 @@ pub async fn open_in_editor(path: PathBuf, choose: bool, file: Option<String>) -
 			return Err("Choose an existing editor .exe file.".into());
 		}
 		let target: PathBuf = match file {
-			Some(name) => workspace::conflicts::editor_path(&root, &name)?,
+			Some(name) => workspace::conflicts::regular_path(&root, &name)?,
 			None => root,
 		};
 		Command::new(&editor).arg(target).spawn().map_err(|error| format!("Cannot start editor: {error}"))?;

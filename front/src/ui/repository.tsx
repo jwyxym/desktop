@@ -240,7 +240,10 @@ export const Repository = (props : Props) : React.JSX.Element => {
 					if (next.has(name)) next.delete(name); else next.add(name);
 					setExcluded(next);
 				}} />
-			<button title={name + " (" + kind + ")"} onClick={() : void => setChosen(name)}>
+			<button title={name + " (" + kind + ")"} onClick={() : void => setChosen(name)}
+				onDoubleClick={() : void => {
+					void openInEditor(path, false, name).catch((reason : unknown) : void => setMergeMessage(String(reason)));
+				}}>
 				<span>{name}</span>
 				<Octicon className={added ? "added" : kind} symbol={added ? diffAdded : kind === "deleted" ? diffRemoved : diffModified} />
 			</button>

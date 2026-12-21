@@ -4,6 +4,7 @@ import { Diff, DiffFind } from "../diff";
 import { copyAction, showMenu } from "../lib/action-menu";
 import { Octicon, diffAdded, diffModified, diffRemoved, gitCommit } from "../octicons";
 import type { Commit } from "./commit-list";
+import { openInEditor } from "../repositories-list/repositories-list";
 
 interface ChangedFile {
 	path : string;
@@ -28,10 +29,11 @@ const statuses : Record<string, string> = {
 	A : "Added", M : "Modified", D : "Deleted", R : "Renamed", C : "Copied", T : "Type changed",
 };
 
-const FileList = React.memo(({ files, selected, select } : {
+const FileList = React.memo(({ files, selected, select, open } : {
 	files : ChangedFile[];
 	selected : number;
 	select : (index : number) => void;
+	open : (file : string) => void;
 }) : React.JSX.Element => {
 	const navigate = (event : React.KeyboardEvent<HTMLDivElement>) : void => {
 		const positions : Record<string, number> = { ArrowUp : selected - 1, ArrowDown : selected + 1, Home : 0, End : files.length - 1 };
@@ -48,6 +50,7 @@ const FileList = React.memo(({ files, selected, select } : {
 			return <button key={item.path} type="button" role="option" aria-selected={selected === index}
 				tabIndex={selected === index ? 0 : -1} className={selected === index ? "current" : ""}
 				title={status + " · " + name} aria-label={status + " " + name} onClick={() : void => select(index)}
+				onDoubleClick={() : void => open(item.path)}
 				onContextMenu={(event : React.MouseEvent) : void => showMenu(event, [copyAction("Copy path", item.path)])}>
 				<span><bdi>{name}</bdi></span>
 				{item.previous ? <strong aria-hidden="true">→</strong> :
@@ -61,6 +64,7 @@ export const CommitDetails = ({ path, commit, finding, closeFind } : Props) : Re
 	const [revision, summary, author] : Commit = commit;
 	const [details, setDetails] = useState<CommitFiles | null>(null);
 	const [error, setError] = useState<string>("");
+	const [openError, setOpenError] = useState<string>("");
 	const [selected, select] = useState<number>(0);
 	const [preview, setPreview] = useState<{ file : ChangedFile; text : string } | null>(null);
 	const file : ChangedFile | undefined = details?.files[selected];
@@ -88,11 +92,15 @@ export const CommitDetails = ({ path, commit, finding, closeFind } : Props) : Re
 				{details && <><b className="insertions">+{details.additions}</b><b className="removals">−{details.deletions}</b></>}
 			</div>
 		</div>
+		{openError && <div className="workspace-notice" role="alert">{openError}</div>}
 		{error ? <p role="alert">{error}</p> : !details ? <h2>Loading changed files…</h2> :
 			!file ? <h2>No files changed in this commit</h2> : <div className="commit-panes">
 				<div className="commit-file-column">
 					<header>{details.files.length} changed {details.files.length === 1 ? "file" : "files"}</header>
-					<FileList files={details.files} selected={selected} select={select} />
+					<FileList files={details.files} selected={selected} select={select} open={(name : string) : void => {
+						setOpenError("");
+						void openInEditor(path, false, name).catch((reason : unknown) : void => setOpenError(String(reason)));
+					}} />
 				</div>
 				<section className="workspace-preview">
 					<header className="selectable-text" title={file.path}>{file.path}</header>

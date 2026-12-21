@@ -28,12 +28,12 @@ pub struct MergeState {
 #[serde(rename_all = "lowercase")]
 pub enum Resolution { Ours, Theirs, Stage, Continue, Abort }
 
-fn regular_path(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub fn regular_path(root: &Path, name: &str) -> Result<PathBuf, String> {
 	let base: PathBuf = dunce::canonicalize(root).map_err(|error| error.to_string())?;
 	let file: PathBuf = base.join(name);
 	if name.is_empty() || Path::new(name).components().any(|part| !matches!(part, Component::Normal(_)))
 		|| !file.is_file() || dunce::canonicalize(&file).ok().as_ref() != Some(&file) {
-		return Err("Select a regular file inside the working tree.".into());
+		return Err("This file is missing or is not a regular file in the working tree. It may have been deleted or renamed.".into());
 	}
 	Ok(file)
 }
