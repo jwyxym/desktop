@@ -77,7 +77,7 @@ export const CommitDetails = ({ path, commit, finding, closeFind } : Props) : Re
 		let active : boolean = true;
 		invoke<string>("commit_file_diff", { path, revision, file : file.path, previous : file.previous })
 			.then((patch : string) : void => {
-				if (active) setPreview({ file, text : patch.replace(/^diff --git [^\n]*\n/, "") || "No text changes." });
+				if (active) setPreview({ file, text : patch || "No text changes." });
 			}).catch((reason : unknown) : void => { if (active) setPreview({ file, text : String(reason) }); });
 		return () : void => { active = false; };
 	}, [path, revision, file]);

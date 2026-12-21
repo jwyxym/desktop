@@ -31,6 +31,11 @@ export const Diff = React.memo(({ text, onDiscard } : { text : string; onDiscard
 	let right : number = 0;
 	let inHunk : boolean = false;
 	const lines : string[] = text.split("\n");
+	const patch : boolean = text.startsWith("diff --git ");
+	if (patch && !text.includes("\n@@ -")) {
+		const binary : boolean = /^(Binary files |GIT binary patch)/m.test(text);
+		return <div className="diff-lines"><p>{binary ? "Binary file. No text preview available." : "No text changes."}</p></div>;
+	}
 	return <div className="diff-lines selectable-text">
 		{lines.slice(0, 5000).map((line : string, i : number) : React.JSX.Element | null => {
 			const match : RegExpMatchArray | null = line.match(/^@@ -(\d+).*? \+(\d+)/);
@@ -40,7 +45,8 @@ export const Diff = React.memo(({ text, onDiscard } : { text : string; onDiscard
 				right = Number(match[2]);
 				inHunk = true;
 			}
-			if (!inHunk && /^(index |--- |\+\+\+ )/.test(line)) return null;
+			// Keep the original patch indices for single-line discard.
+			if (!inHunk && (patch || /^(index |--- |\+\+\+ )/.test(line))) return null;
 			const code : boolean = inHunk && /^[ +\-]/.test(line);
 			const added : boolean = code && line[0] === "+";
 			const removed : boolean = code && line[0] === "-";
