@@ -6,6 +6,7 @@ use super::{git, tags::TagSource};
 
 #[derive(Serialize)]
 pub struct PushStatus {
+	cached: bool,
 	remote: String,
 	branch: String,
 	target: String,
@@ -38,11 +39,32 @@ impl PushStatus {
 
 fn read(command: &mut Command) -> Result<String, String> {
 	let output: Output = command.output().map_err(|error| error.to_string())?;
-	if !output.status.success() { return Err("Cannot check push status. Check the remote, network and access permissions.".into()); }
+	if !output.status.success() {
+		// Never expose Git stderr, which may contain credential-bearing URLs.
+		let error: String = String::from_utf8_lossy(&output.stderr).to_lowercase();
+		let reason: &str = if error.contains("authentication failed") || error.contains("401") || error.contains("403") || error.contains("permission denied") {
+			"Remote access denied. Check sign-in and repository permissions."
+		} else if error.contains("schannel") || error.contains("ssl") || error.contains("certificate") {
+			"Git could not establish a secure connection. Check TLS and proxy settings."
+		} else if error.contains("proxy") || error.contains("could not resolve") || error.contains("failed to connect") || error.contains("timed out") {
+			"Git could not reach the remote. Check network and proxy settings."
+		} else {
+			"Cannot check push status. Check the remote, network and access permissions."
+		};
+		return Err(reason.into());
+	}
 	String::from_utf8(output.stdout).map_err(|_| "Unsupported reference encoding.".into())
 }
 
 pub fn inspect(root: &Path, proxy: &str, token: impl FnOnce() -> Result<Option<String>, String>, request: Option<PushRequest>) -> Result<Option<PushStatus>, String> {
+	inspect_refs(root, proxy, token, request, false)
+}
+
+pub fn cached(root: &Path) -> Result<Option<PushStatus>, String> {
+	inspect_refs(root, "", || Ok(None), None, true)
+}
+
+fn inspect_refs(root: &Path, proxy: &str, token: impl FnOnce() -> Result<Option<String>, String>, request: Option<PushRequest>, cached: bool) -> Result<Option<PushStatus>, String> {
 	let branch_ref: String = read(git(root).args(["symbolic-ref", "-q", "HEAD"]))?.trim().to_owned();
 	let branch: &str = branch_ref.strip_prefix("refs/heads/").ok_or("Select a local branch.")?;
 	let head: String = read(git(root).args(["rev-parse", "--verify", "HEAD"]))?.trim().to_owned();
@@ -57,16 +79,29 @@ pub fn inspect(root: &Path, proxy: &str, token: impl FnOnce() -> Result<Option<S
 		return if request.is_some() { Err("Push remote is no longer configured.".into()) } else { Ok(None) };
 	};
 	let url: &str = source.push_url().ok_or("Missing push URL.")?;
-	let refs: String = read(source.command().args(["ls-remote", "--refs", "--", url, target_ref, "refs/tags/*"]))?;
+	let refs: String = if cached { String::new() } else {
+		read(source.command().args(["ls-remote", "--refs", "--", url, target_ref, "refs/tags/*"]))?
+	};
 	let advertised: BTreeMap<&str, &str> = refs.lines().filter_map(|line| line.split_once('\t'))
 		.map(|(id, name)| (name, id)).collect();
-	let tip: Option<String> = advertised.get(target_ref).map(|id| id.to_string());
+	let tip: Option<String> = if cached {
+		// Only the tracking branch is cached. Local tags do not indicate remote tag presence.
+		let tracking_ref: String = format!("refs/remotes/{remote}/{target}");
+		let local: String = read(git(root).args(["for-each-ref", "--format=%(objectname)%09%(refname)", &tracking_ref]))?;
+		local.lines().filter_map(|line| line.split_once('\t')).find(|(_, name)| *name == tracking_ref)
+			.map(|(id, _)| id.to_owned())
+	} else {
+		advertised.get(target_ref).map(|id| id.to_string())
+	};
 	let mut status: PushStatus = PushStatus {
+		cached,
 		remote: remote.into(), branch: branch.into(), target: target.into(), head: head.clone(),
 		destination: source.destination(), tip, ahead: 0, unpublished: Vec::new(),
 		blocked: false, tags: BTreeMap::new(), conflicts: Vec::new(),
 	};
-	let local: String = read(git(root).args(["tag", "--merged", &head, "--format=%(objectname)%09%(refname)"]))?;
+	let local: String = if cached { String::new() } else {
+		read(git(root).args(["tag", "--merged", &head, "--format=%(objectname)%09%(refname)"]))?
+	};
 	for (id, reference) in local.lines().filter_map(|line| line.split_once('\t')) {
 		let Some(name) = reference.strip_prefix("refs/tags/") else { continue; };
 		match advertised.get(reference) {

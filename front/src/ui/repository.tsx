@@ -151,7 +151,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		return () : void => window.removeEventListener("github-auth-changed", recheck);
 	}, []);
 	const [push, setPush] = useState<PushStatus | null>(null);
-	const [pushOpen, setPushOpen] = useState<boolean>(false);
+	const [pushOpen, setPushOpen] = useState<PushStatus | null>(null);
 	const [undo, setUndo] = useState<Commit | null>(null);
 	const [discard, setDiscard] = useState<DiscardRequest | null>(null);
 	const [discarding, setDiscarding] = useState<boolean>(false);
@@ -170,8 +170,14 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		setChecking(false);
 		if (data?.head && data.branches.includes(data.branch)) {
 			setChecking(true);
-			invoke<PushStatus | null>("push_status", { path }).then((result : PushStatus | null) : void => {
-				if (active && result && result.head === data.head && result.branch === data.branch) setPush(result);
+			let verified : boolean = false;
+			const matches = (result : PushStatus | null) : boolean => !!result && result.head === data.head && result.branch === data.branch;
+			void invoke<PushStatus | null>("push_status", { path, cached : true }).then((result : PushStatus | null) : void => {
+				if (active && !verified && matches(result)) setPush(result);
+			}).catch(() : void => { /* The live check reports errors independently. */ });
+			invoke<PushStatus | null>("push_status", { path, cached : false }).then((result : PushStatus | null) : void => {
+				verified = true;
+				if (active) setPush(matches(result) ? result : null);
 			}).catch((reason : unknown) : void => { if (active) setPushError(String(reason)); })
 				.finally(() : void => { if (active) setChecking(false); });
 		}
@@ -418,7 +424,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						break;
 					case "pr": await invoke("create_pull_request", { path, source : "origin", branch }); break;
 					case "push":
-						if (canPush && push) setPushOpen(true);
+						if (canPush && push) setPushOpen(push);
 						else setMergeMessage(pushError || (checking ? "Checking push status…" : "No pending push."));
 						break;
 					case "fetch":
@@ -449,8 +455,9 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				ariaExpanded={menu === "branch"} onClick={() : void => { setMenu(menu === "branch" ? null : "branch"); }}><Octicon symbol={menu === "branch" ? triangleUp : triangleDown} /></ToolbarButton>
 			{canPush && push ? <>
 				<ToolbarButton title={push.tip === null ? "Publish branch" : "Push " + push.remote} description={details}
-					icon={arrowUp} tooltip={"Push to " + push.remote + "/" + push.target} style={ToolbarButtonStyle.Subtitle}
-					disabled={disabled} onClick={() : void => { closeMenu(); setPushOpen(true); }} />
+					icon={arrowUp} tooltip={pushError ? pushError + " Showing last fetched state." :
+						checking ? "Showing last fetched state while checking the remote…" : "Push to " + push.remote + "/" + push.target} style={ToolbarButtonStyle.Subtitle}
+					disabled={disabled} onClick={() : void => { closeMenu(); setPushOpen(push); }} />
 				<ToolbarButton className="refresh-push" ariaLabel="Refresh" tooltip="Refresh" icon={sync} disabled={disabled} onClick={refreshAll} />
 			</> : <ToolbarButton title={loading ? "Refreshing…" : "Refresh"} icon={sync}
 				description={checking ? "Checking remote…" : pushError ? "Remote unavailable" : push?.conflicts.length ? "Tag conflict" :
@@ -474,8 +481,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				setLoading(true);
 				refreshAll();
 			}} />}
-		{pushOpen && push && <PushDialog path={path} status={push} close={(message ?: string) : void => {
-			setPushOpen(false);
+		{pushOpen && <PushDialog path={path} status={pushOpen} close={(message ?: string) : void => {
+			setPushOpen(null);
 			if (message) { setPush(null); setMergeMessage(message); setLoading(true); refresh(); props.onRefresh(); }
 		}} />}
 		{menu && <>

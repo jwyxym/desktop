@@ -6,6 +6,7 @@ import { DialogFooter } from "./dialog/footer";
 import { OkCancelButtonGroup } from "./dialog/ok-cancel-button-group";
 
 export interface PushStatus {
+	cached : boolean;
 	remote : string;
 	branch : string;
 	target : string;
@@ -52,6 +53,7 @@ export const PushDialog = ({ path, status, close } : Props) : React.JSX.Element 
 		<Dialog id="push-repository" title={"Push to " + status.remote} onSubmit={submit} onDismissed={() : void => close()}
 			loading={busy} disabled={busy} dismissDisabled={busy}>
 			<DialogContent>
+				{status.cached && <p>Based on the last fetched state. The remote branch will be checked again before pushing. Tag status is unavailable.</p>}
 				{branchPending(status) && <label>
 					<input type="checkbox" checked={branch} onChange={() : void => setBranch(!branch)} />
 					{status.tip ? "Push" : "Publish"} {status.branch} → {status.remote}/{status.target} ({status.ahead} {status.ahead === 1 ? "commit" : "commits"})

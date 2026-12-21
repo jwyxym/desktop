@@ -80,7 +80,10 @@ where
 }
 
 #[tauri::command]
-pub async fn push_status(path: PathBuf) -> Result<Option<PushStatus>, String> {
+pub async fn push_status(path: PathBuf, cached: Option<bool>) -> Result<Option<PushStatus>, String> {
+	if cached == Some(true) {
+		return in_repository(path, |root| push::cached(&root)).await;
+	}
 	in_repository(path, |root| push::inspect(&root, &get_proxy()?, auth::token, None)).await
 }
 
