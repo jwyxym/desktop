@@ -10,7 +10,7 @@ import { Dialog, DialogStackContext } from "./dialog/dialog";
 import { DialogContent } from "./dialog/content";
 import { DialogFooter } from "./dialog/footer";
 import { OkCancelButtonGroup } from "./dialog/ok-cancel-button-group";
-import { Octicon, repo, gitBranch, sync, arrowUp, triangleDown, triangleUp, diffAdded, diffModified, diffRemoved } from "./octicons";
+import { Octicon, repo, gitBranch, gitMerge, sync, arrowUp, triangleDown, triangleUp, diffAdded, diffModified, diffRemoved } from "./octicons";
 import { githubError, reconnect, signInRequired } from "./window/github-session";
 import { PushDialog, branchPending, pushSelection, type PushStatus } from "./push";
 import { Branches } from "./branches/branches";
@@ -73,7 +73,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [width, setWidth] = useState<number | null>(null);
 	const [pushing, setPushing] = useState<boolean>(false);
 	const [fetching, setFetching] = useState<boolean>(false);
-	const [mergeOpen, setMergeOpen] = useState<boolean>(false);
+	const [mergeOpen, setMergeOpen] = useState<boolean | string>(false);
 	const [hiddenMerge, setHiddenMerge] = useState<string | null>(null);
 	const [mergeMessage, setMergeMessage] = useState<string>("");
 	const closeMenu = () : void => setMenu(null);
@@ -317,12 +317,39 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		}
 	};
 	const tagCount : number = push ? Object.keys(push.tags).length : 0;
+	const behind : number = push?.upstream?.behind ?? 0;
+	const ahead : number = push?.upstream?.ahead ?? 0;
+	const diverged : boolean = behind > 0 && ahead > 0;
+	const hasRemote : boolean = !!push || !!data?.remotes.length || !!props.targets.get(path);
 	const canPush : boolean = !!push && (branchPending(push) || tagCount > 0);
 	const details : string = push ? [
 		push.ahead && !push.blocked ? push.ahead + (push.ahead === 1 ? " commit" : " commits") : "",
 		tagCount ? tagCount + (tagCount === 1 ? " tag" : " tags") : "",
 	].filter(Boolean).join(" · ") || push.target : "";
 	const refreshAll = () : void => { closeMenu(); setMergeMessage(""); refresh(); props.onRefresh(); };
+	const fetchRemote = async () : Promise<void> => {
+		if (disabled) return;
+		closeMenu();
+		if (!data?.head || data.merge || !data.branches.includes(data.branch)) { refreshAll(); return; }
+		setFetching(true);
+		setError("");
+		setMergeMessage("");
+		try {
+			await invoke("repository_operation", { path, request : {
+				action : "fetch", branch : data.branch, head : data.head, value : "",
+			} });
+		} catch (reason : unknown) {
+			setMergeMessage(githubError(reason));
+		} finally {
+			setFetching(false);
+			refresh();
+			props.onRefresh();
+		}
+	};
+	const refreshRemote = () : void => {
+		if (hasRemote) void fetchRemote();
+		else refreshAll();
+	};
 	const finishPush = (message ?: string) : void => {
 		setPushOpen(null);
 		if (message) { setPush(null); setMergeMessage(message); setLoading(true); refresh(); props.onRefresh(); }
@@ -360,7 +387,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			const command : string = (event as CustomEvent<string>).detail;
 			if (command === "repo" || command === "branch") { setMenu(menu === command ? null : command); return; }
 			closeMenu();
-			if (command === "refresh") { refreshAll(); return; }
+			if (command === "refresh") { refreshRemote(); return; }
 			if (command === "remove") { props.onRemove(path); return; }
 			if (!data) return;
 			const { head, branch } = data;
@@ -415,14 +442,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						else if (canPush && push) await requestPush(push);
 						else setMergeMessage(pushError || (checking ? "Checking push status…" : "No pending push."));
 						break;
-					case "fetch":
-						setFetching(true);
-						setMergeMessage("Fetching…");
-						try {
-							setMergeMessage(await invoke<string>("repository_operation", { path, request : { action : command, branch, head, value : "" } }));
-							refresh();
-						} finally { setFetching(false); }
-						break;
+					case "fetch": await fetchRemote(); break;
 					case "worktrees": case "worktree": case "delete": case "compare": case "preview": case "rename":
 					case "pull": case "rebase": case "squash": case "update":
 						if (!data.merge) setOperation({ action : command, original : command === "rename" ? branch : undefined });
@@ -441,16 +461,31 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			<ToolbarButton description={switching ? "Switching to…" : "Current branch"} title={switching ?? data?.branch ?? "—"} icon={gitBranch}
 				disabled={disabled || !data}
 				ariaExpanded={menu === "branch"} onClick={() : void => { setMenu(menu === "branch" ? null : "branch"); }}><Octicon symbol={menu === "branch" ? triangleUp : triangleDown} /></ToolbarButton>
-			{canPush && push ? <>
+			{fetching ? <ToolbarButton title="Fetching…" icon={sync} disabled description={push?.remote ?? "Remote changes"}
+				style={ToolbarButtonStyle.Subtitle} /> : push && behind > 0 ? <>
+				<ToolbarButton title={(diverged ? "Merge " : "Pull ") + push.remote}
+					description={diverged ? behind + " behind · " + ahead + " ahead" : behind + (behind === 1 ? " commit" : " commits")}
+					icon={diverged ? gitMerge : arrowUp} iconClassName={diverged ? undefined : "pull-arrow"}
+					tooltip={pushError || (diverged ? "Branches have diverged. Choose a branch to merge." :
+						"Pull " + push.remote + "/" + push.target + " into " + push.branch)}
+					style={ToolbarButtonStyle.Subtitle} disabled={disabled || !!data?.merge}
+					onClick={() : void => {
+						closeMenu();
+						if (pushError === signInRequired) reconnect();
+						else if (diverged) setMergeOpen(push.remote + "/" + push.target);
+						else setOperation({ action : "pull" });
+					}} />
+				<ToolbarButton className="refresh-push" ariaLabel="Refresh" tooltip="Fetch remote changes" icon={sync} disabled={disabled} onClick={refreshRemote} />
+			</> : canPush && push && !push.blocked ? <>
 				<ToolbarButton title={pushing ? "Pushing..." : push.tip === null ? "Publish branch" : "Push " + push.remote} description={details}
 					icon={arrowUp} tooltip={pushError ? pushError + " Showing last fetched state." :
 						checking ? "Showing last fetched state while checking the remote…" : "Push to " + push.remote + "/" + push.target} style={ToolbarButtonStyle.Subtitle}
 					disabled={disabled} onClick={() : void => { void requestPush(push); }} />
-				<ToolbarButton className="refresh-push" ariaLabel="Refresh" tooltip="Refresh" icon={sync} disabled={disabled} onClick={refreshAll} />
-			</> : <ToolbarButton title={loading ? "Refreshing…" : "Refresh"} icon={sync}
-				description={checking ? "Checking remote…" : pushError ? "Remote unavailable" : push?.conflicts.length ? "Tag conflict" :
-					push?.blocked ? "Remote has changes" : push ? "Up to date" : "Local changes"}
-				tooltip={pushError || push?.conflicts.join(", ")} style={ToolbarButtonStyle.Subtitle} disabled={disabled} onClick={refreshAll} />}
+				<ToolbarButton className="refresh-push" ariaLabel="Refresh" tooltip="Fetch remote changes" icon={sync} disabled={disabled} onClick={refreshRemote} />
+			</> : <ToolbarButton title={loading ? "Refreshing…" : push ? "Fetch " + push.remote : "Refresh"} icon={sync}
+				description={checking ? "Checking remote…" : pushError ? "Remote unavailable" : push?.blocked ? "Remote has changes" :
+					push?.conflicts.length ? "Tag conflict" : push ? "Up to date" : "Local changes"}
+				tooltip={pushError || push?.conflicts.join(", ")} style={ToolbarButtonStyle.Subtitle} disabled={disabled} onClick={refreshRemote} />}
 		</Toolbar>
 		{discard && <DiscardDialog busy={discarding} request={discard} onDismiss={() : void => setDiscard(null)}
 			onSubmit={() : Promise<void> => performDiscard(discard)} />}
@@ -529,6 +564,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				refreshAll();
 			}} />}
 		{mergeOpen && data?.head && <MergeBranch path={path} branch={data.branch} head={data.head}
+			initialRemote={typeof mergeOpen === "string" ? mergeOpen : undefined}
 			branches={data.branches} remotes={data.remotes} close={(result ?: string) : void => {
 				setMergeOpen(false);
 				if (result !== undefined) {

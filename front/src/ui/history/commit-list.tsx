@@ -9,9 +9,10 @@ import { OkCancelButtonGroup } from "../dialog/ok-cancel-button-group";
 import { TextBox } from "../lib/text-box";
 import { DeleteTag } from "./delete-tag";
 import { Octicon, arrowUp } from "../octicons";
+import { relativeTime } from "../lib/relative-time";
 import type { PushStatus } from "../push";
 
-export type Commit = [string, string, string];
+export type Commit = [sha : string, title : string, author : string, timestamp : number];
 export interface HistoryMetadata {
 	undoable : boolean;
 	parents : Record<string, string[]>;
@@ -90,7 +91,8 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 	return <>
 		<div className="workspace-list history">
 			{history.map((commit : Commit) : React.JSX.Element => {
-				const [sha, title, author] : Commit = commit;
+				const [sha, title, author, timestamp] : Commit = commit;
+				const date : Date = new Date(timestamp * 1000);
 				const tags : string[] = metadata.tags[sha] ?? [];
 				const remote : string = props.push?.remote ?? "origin";
 				const pending : boolean = (props.push?.unpublished ?? metadata.unpublished).includes(sha);
@@ -104,7 +106,7 @@ export const CommitList = (props : Props) : React.JSX.Element => {
 					{hint && <i className="unpushed-indicator" role="img" aria-label={hint} title={hint}><Octicon symbol={arrowUp} /></i>}
 					<span>{title}</span>
 					{tags.length > 0 && <b className="commit-tag" title={tags.join(", ")}>{tags.join(", ")}</b>}
-					<small>{author} · {sha.slice(0, 8)}</small>
+					<small title={author + " · " + date.toLocaleString()}>{author} · <time>{relativeTime(timestamp)}</time></small>
 				</button>;
 			})}
 		</div>

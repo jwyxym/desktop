@@ -13,6 +13,7 @@ interface Props {
 	head : string;
 	branches : string[];
 	remotes : string[];
+	initialRemote ?: string;
 	close : (result ?: string) => void;
 }
 
@@ -21,9 +22,10 @@ interface Source {
 	remote : boolean;
 }
 
-export const MergeBranch = ({ path, branch, head, branches, remotes, close } : Props) : React.JSX.Element => {
+export const MergeBranch = ({ path, branch, head, branches, remotes, initialRemote, close } : Props) : React.JSX.Element => {
 	const [filter, setFilter] = useState<string>("");
-	const [source, setSource] = useState<Source | null>(null);
+	const [source, setSource] = useState<Source | null>(initialRemote && remotes.includes(initialRemote)
+		? { name : initialRemote, remote : true } : null);
 	const [busy, setBusy] = useState<boolean>(false);
 	const submit = async () : Promise<void> => {
 		if (!source || busy) return;

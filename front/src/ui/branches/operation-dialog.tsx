@@ -90,7 +90,9 @@ export const OperationDialog = ({ action, path, original, workspace, onClose, on
 			const text : string = await invoke("repository_operation", { path, request : { action, branch, head, value, folder, original } });
 			if (compare) setResult(text);
 			else if (action === "worktree") await onOpen(text);
-			else onClose(text || titles[action] + " completed.");
+			else if (action === "pull") onClose("");
+			else if (action === "rename") onClose(text);
+			else onClose(titles[action] + " completed.");
 		} catch (reason : unknown) { setError(String(reason)); }
 		finally { setBusy(false); }
 	};

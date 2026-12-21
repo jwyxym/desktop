@@ -8,6 +8,7 @@
 
 	#desktop-app-toolbar .toolbar-button {
 		flex: 0 1 200px;
+		.pull-arrow { transform: rotate(180deg); }
 		&:first-child { flex: 0 0 var(--sidebar); }
 		&:nth-child(2) { flex-basis: 235px; }
 		&.refresh-push {

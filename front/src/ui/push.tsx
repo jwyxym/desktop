@@ -15,6 +15,7 @@ export interface PushStatus {
 	destination : string;
 	tip : string | null;
 	ahead : number;
+	upstream : { ahead : number; behind : number } | null;
 	unpublished : string[];
 	blocked : boolean;
 	tags : Record<string, string>;

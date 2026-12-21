@@ -55,7 +55,7 @@ pub struct Workspace {
 	branch: String,
 	head: Option<String>,
 	files: BTreeMap<String, String>,
-	history: Vec<(String, String, String)>,
+	history: Vec<(String, String, String, i64)>,
 	branches: Vec<String>,
 	remotes: Vec<String>,
 	metadata: HistoryMetadata,
@@ -105,14 +105,14 @@ fn inspect(repo: &Repository, include_history: bool) -> gix::Result<Workspace> {
 		};
 		files.entry(path).and_modify(|entry| *entry = "mixed".into()).or_insert_with(|| kind.into());
 	}
-	let mut history: Vec<(String, String, String)> = Vec::new();
+	let mut history: Vec<(String, String, String, i64)> = Vec::new();
 	let mut metadata: HistoryMetadata = HistoryMetadata::default();
 	if include_history && head.is_some() {
 		for result in repo.head_id()?.ancestors().all()?.take(100) {
 			let commit: gix::Commit<'_> = result?.object()?;
 			let title: String = commit.message_raw()?.to_string().lines().next().unwrap_or_default().to_owned();
 			metadata.parents.insert(commit.id.to_string(), commit.parent_ids().map(|id| id.to_string()).collect());
-			history.push((commit.id.to_string(), title, commit.author()?.name.to_string()));
+			history.push((commit.id.to_string(), title, commit.author()?.name.to_string(), commit.time()?.seconds));
 		}
 		metadata.load(repo)?;
 	}

@@ -14,10 +14,26 @@ pub struct PushStatus {
 	destination: String,
 	tip: Option<String>,
 	ahead: usize,
+	upstream: Option<TrackingCounts>,
 	unpublished: Vec<String>,
 	blocked: bool,
 	tags: BTreeMap<String, String>,
 	conflicts: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct TrackingCounts {
+	ahead: usize,
+	behind: usize,
+}
+
+// Pull follows the fetched upstream, which can differ from the push URL.
+// An unpublished branch or an upstream not fetched yet has no counts.
+fn tracking_counts(root: &Path, head: &str) -> Option<TrackingCounts> {
+	let range: String = format!("{head}...@{{upstream}}");
+	let counts: String = read("rev-list", git(root).args(["rev-list", "--left-right", "--count", &range, "--"])).ok()?;
+	let (ahead, behind): (&str, &str) = counts.trim().split_once('\t')?;
+	Some(TrackingCounts { ahead: ahead.parse().ok()?, behind: behind.parse().ok()? })
 }
 
 #[derive(Deserialize)]
@@ -105,10 +121,10 @@ fn inspect_refs(root: &Path, proxy: &str, token: impl FnOnce() -> Result<Option<
 	let branch: &str = branch_ref.strip_prefix("refs/heads/").ok_or("Select a local branch.")?;
 	let head: String = read("rev-parse", git(root).args(["rev-parse", "--verify", "HEAD"]))?.trim().to_owned();
 	let tracking: String = read("for-each-ref", git(root).args(["for-each-ref", "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)", &branch_ref]))?;
-	let (remote, target_ref): (&str, &str) = tracking.lines()
+	let upstream: Option<(&str, &str)> = tracking.lines()
 		.filter_map(|line| line.split_once('\t')).find(|(name, _)| *name == branch_ref)
-		.and_then(|(_, value)| value.split_once('\t')).filter(|(remote, _)| !remote.is_empty())
-		.unwrap_or(("origin", &branch_ref));
+		.and_then(|(_, value)| value.split_once('\t')).filter(|(remote, _)| !remote.is_empty());
+	let (remote, target_ref): (&str, &str) = upstream.unwrap_or(("origin", &branch_ref));
 	let target: &str = target_ref.strip_prefix("refs/heads/").ok_or("Invalid tracking branch.")?;
 	if !matches!(remote, "origin" | "upstream") { return Err("Unsupported tracking remote.".into()); }
 	let Some(source) = TagSource::open(root, remote, proxy, token)? else {
@@ -133,6 +149,7 @@ fn inspect_refs(root: &Path, proxy: &str, token: impl FnOnce() -> Result<Option<
 		cached,
 		remote: remote.into(), branch: branch.into(), target: target.into(), head: head.clone(),
 		destination: source.destination(), tip, ahead: 0, unpublished: Vec::new(),
+		upstream: upstream.and_then(|_| tracking_counts(root, &head)),
 		blocked: false, tags: BTreeMap::new(), conflicts: Vec::new(),
 	};
 	let local: String = if cached { String::new() } else {

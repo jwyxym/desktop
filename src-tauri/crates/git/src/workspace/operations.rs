@@ -82,7 +82,8 @@ pub fn execute(
 			if run(git(root).args(["symbolic-ref", "--short", "HEAD"]))? != branch || Some(run(git(root).args(["rev-parse", "HEAD"]))?) != head {
 				return Err("Checkout changed during fetch. Pull stopped.".into());
 			}
-			run(git(root).args(["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--", "@{upstream}"]))
+			run(git(root).args(["merge", "--ff-only", "--no-stat", "--no-autostash", "--no-overwrite-ignore", "--", "@{upstream}"]))?;
+			Ok(String::new())
 		}
 		Operation::Rename | Operation::Worktree => {
 			if value.starts_with('-') || value == "HEAD" || run(git(root).args(["check-ref-format", &format!("refs/heads/{value}")])).is_err() {

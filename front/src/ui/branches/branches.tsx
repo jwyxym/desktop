@@ -2,6 +2,7 @@ import { githubError, reconnect, signInRequired } from "../window/github-session
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { TabBar } from "../tab-bar";
+import { relativeTime } from "../lib/relative-time";
 import { Row } from "../lib/row";
 import { Button } from "../lib/button";
 import { TextBox } from "../lib/text-box";
@@ -30,17 +31,6 @@ interface PullRequest {
 	title : string;
 	head : { label : string; sha : string };
 }
-
-const relativeTime = (timestamp : number) : string => {
-	if (!timestamp) return "";
-	const seconds : number = Date.now() / 1000 - timestamp;
-	const units : [number, string][] = [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]];
-	for (const [duration, unit] of units) {
-		const count : number = Math.floor(seconds / duration);
-		if (count >= 1) return count + " " + unit + (count === 1 ? "" : "s") + " ago";
-	}
-	return "just now";
-};
 
 export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete, onRename, onMerge } : Props) : React.JSX.Element => {
 	const { branch, branches, remotes, head } = workspace;
