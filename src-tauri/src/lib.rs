@@ -42,7 +42,6 @@ pub fn run() {
 			desktop_api::commands::list_worktrees,
 			desktop_api::commands::init_repository,
 			desktop_api::commands::open_repository_tool,
-			desktop_api::commands::toggle_devtools,
 			desktop_api::commands::branch_info,
 			desktop_api::commands::preview_branch_deletion,
 			desktop_api::commands::delete_branch,

@@ -1,5 +1,4 @@
 import React, { useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, type Window as AppWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Dialog, DialogStackContext } from "../dialog/dialog";
@@ -56,7 +55,6 @@ const bindings : readonly Binding[] = [
 	["Ctrl+Alt+P", "preview", "Preview pull request"],
 	["Ctrl+R", "pr", "Create a pull request"],
 	["Ctrl+Alt+R", "reload", "Reload window (development)"],
-	["Ctrl+Shift+I", "devtools", "Toggle developer tools (development)"],
 ];
 
 const menus : Record<string, string> = { f : "File", v : "View", r : "Repository", b : "Branch", h : "Help" };
@@ -97,8 +95,6 @@ export const useShortcuts = (run : (action : string) => void, fail : (error : un
 				void getCurrentWebview().setZoom(zoom).catch(fail);
 			} else if (action === "reload") {
 				if (import.meta.env.DEV) window.location.reload();
-			} else if (action === "devtools") {
-				if (import.meta.env.DEV) void invoke("toggle_devtools").catch(fail);
 			} else run(action);
 		};
 		window.addEventListener("keydown", keyDown);
@@ -112,6 +108,7 @@ export const ShortcutHelp = ({ close } : { close : () => void }) : React.JSX.Ele
 			<DialogContent>
 				{bindings.map(([keys, action, text] : Binding) : React.JSX.Element =>
 					<div key={keys} data-command={action}><span>{text}</span><kbd>{keys}</kbd></div>)}
+				<div><span>Toggle developer tools (development)</span><kbd>Ctrl+Shift+I</kbd></div>
 				<div><span>Dismiss dialog</span><kbd>Esc / Ctrl+W</kbd></div>
 				<div><span>File / View / Repository / Branch / Help</span><kbd>Alt+F / V / R / B / H</kbd></div>
 				<div><span>Context menu</span><kbd>Shift+F10</kbd></div>

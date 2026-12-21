@@ -56,6 +56,8 @@ impl<'a> TagSource<'a> {
 			.env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file");
 		if !self.proxy.is_empty() {
 			command.args(["-c", &format!("http.proxy={}", self.proxy)]);
+			// Use the same transport for ref discovery and upload through the proxy.
+			command.args(["-c", "http.https://github.com/.version=HTTP/1.1"]);
 		}
 		if let Some(token) = &self.token {
 			let auth: String = STANDARD.encode(format!("x-access-token:{token}"));

@@ -271,14 +271,6 @@ pub async fn open_repository_tool(path: PathBuf, tool: String, branch: String) -
 }
 
 #[tauri::command]
-pub fn toggle_devtools(window: WebviewWindow) {
-	#[cfg(debug_assertions)]
-	if window.is_devtools_open() { window.close_devtools(); } else { window.open_devtools(); }
-	#[cfg(not(debug_assertions))]
-	let _ = window;
-}
-
-#[tauri::command]
 pub async fn branch_info(path: PathBuf) -> Result<workspace::BranchInfo, String> {
 	in_repository(path, |root| workspace::branch_info(&root)).await
 }
