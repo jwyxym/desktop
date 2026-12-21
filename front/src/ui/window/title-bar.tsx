@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ProxySettings } from "./proxy-settings";
+import { ShortcutHelp, useShortcuts } from "./shortcuts";
+import { OperationDialog } from "../branches/operation-dialog";
 import { Settings, type Confirmations } from "./settings";
 import { WindowControls } from "./window-controls";
 import { Octicon, markGithub } from "../octicons";
@@ -14,6 +16,7 @@ import { repositoryMenu } from "../repositories-list/repositories-list";
 import type { RepositoryActions } from "../no-repositories/no-repositories-view";
 
 interface Props extends RepositoryActions {
+	onCreated : (root : string) => void;
 	confirmations : Confirmations;
 	onConfirmations : (values : Confirmations) => void;
 	selected : string | null;
@@ -25,6 +28,8 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 	const { selected, account, onAccount } = props;
 	const [proxyOpen, setProxyOpen] = useState<boolean>(false);
 	const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+	const [help, setHelp] = useState<boolean>(false);
+	const [init, setInit] = useState<boolean>(false);
 	const [dialog, setDialog] = useState<boolean>(false);
 	const [rejected, setRejected] = useState<boolean>(false);
 	const [busy, setBusy] = useState<boolean>(false);
@@ -71,10 +76,18 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 		setError("");
 	};
 	const command = (detail : string) : void => { window.dispatchEvent(new CustomEvent("workspace-command", { detail })); };
+	useShortcuts((action : string) : void => {
+		if (action === "settings") setSettingsOpen(true);
+		else if (action === "init") setInit(true);
+		else if (action === "add") props.onAdd();
+		else if (action === "clone") props.onClone();
+		else if (selected) command(action);
+	}, fail);
 	return <>
 		<header id="desktop-app-title-bar">
 			<Octicon className="app-icon" symbol={markGithub} />
 			<button onClick={(event : React.MouseEvent) : void => showMenu(event, [
+				{ label : "New repository…", run : () : void => setInit(true) },
 				{ label : "Clone repository...", run : props.onClone },
 				{ label : "Add local repository...", run : props.onAdd },
 				{ label : "Settings...", separator : true, run : () : void => setSettingsOpen(true) },
@@ -92,12 +105,16 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 				{ label : "Switch branch…", run : () : void => command("branch") },
 			])}>Branch</button>
 			<button onClick={(event : React.MouseEvent) : void => showMenu(event, [
+				{ label : "Keyboard shortcuts", run : () : void => setHelp(true) },
 				{ label : "GitHub Docs", run : () : Promise<void> => invoke("github_page", { page : "help" }) }
 			])}>Help</button>
 			<div className="drag-space" data-tauri-drag-region="" />
 			<button className="title-login" onClick={() : void => setDialog(true)}>{rejected ? "Sign in again" : account ? "@" + account : "Sign in to GitHub"}</button>
 			<WindowControls />
 		</header>
+		{help && <ShortcutHelp close={() : void => setHelp(false)} />}
+		{init && <OperationDialog action="init" path="" onClose={() : void => setInit(false)}
+			onOpen={async (root : string) : Promise<void> => { props.onCreated(root); setInit(false); }} />}
 		{settingsOpen && <Settings confirmations={props.confirmations} onSave={props.onConfirmations}
 			close={() : void => setSettingsOpen(false)} />}
 		{proxyOpen ? <ProxySettings close={() : void => setProxyOpen(false)} /> : dialog && <DialogStackContext.Provider value={{ isTopMost : true }}>

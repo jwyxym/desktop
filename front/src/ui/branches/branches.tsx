@@ -16,6 +16,7 @@ interface Props {
 	onNew : (name : string) => void;
 	onSelect : (target : Destination) => void;
 	onDelete : (target : Destination) => void;
+	onRename : (name : string) => void;
 	onMerge : () => void;
 }
 interface BranchInfo {
@@ -40,7 +41,7 @@ const relativeTime = (timestamp : number) : string => {
 	return "just now";
 };
 
-export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete, onMerge } : Props) : React.JSX.Element => {
+export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete, onRename, onMerge } : Props) : React.JSX.Element => {
 	const { branch, branches, remotes, head } = workspace;
 	const [tab, setTab] = useState<number>(0);
 	const [filter, setFilter] = useState<string>("");
@@ -95,6 +96,7 @@ export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete,
 					onClick={() : void => onSelect({ target : name, remote })}
 					onContextMenu={(event : React.MouseEvent) : void => showMenu(event, [
 						copyAction("Copy branch name", name),
+						...(remote ? [] : [{ label : "Rename branch…", disabled, run : () : void => onRename(name) }]),
 						{ label : remote ? "Delete remote branch…" : "Delete branch…", separator : true,
 							disabled : disabled || current, hint : current ? "Switch to another branch first" : undefined,
 							run : () : void => onDelete({ target : name, remote }) },

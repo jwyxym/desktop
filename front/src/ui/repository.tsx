@@ -6,12 +6,17 @@ import { ToolbarButton, ToolbarButtonStyle } from "./toolbar/button";
 import { TabBar } from "./tab-bar";
 import { TextBox } from "./lib/text-box";
 import { Button } from "./lib/button";
+import { Dialog, DialogStackContext } from "./dialog/dialog";
+import { DialogContent } from "./dialog/content";
+import { DialogFooter } from "./dialog/footer";
+import { OkCancelButtonGroup } from "./dialog/ok-cancel-button-group";
 import { Octicon, repo, gitBranch, sync, arrowUp, triangleDown, triangleUp, diffAdded, diffModified, diffRemoved } from "./octicons";
 import { PushDialog, branchPending, type PushStatus } from "./push";
 import { Branches } from "./branches/branches";
 import { MergeBranch } from "./branches/merge-branch";
 import { MergeConflicts, type MergeState } from "./branches/merge-conflicts";
 import { NewBranch } from "./branches/new-branch";
+import { OperationDialog } from "./branches/operation-dialog";
 import { DeleteBranch } from "./branches/delete-branch";
 import { StashAndSwitchBranch, type Destination, type Strategy } from "./branches/stash-and-switch-branch-dialog";
 import { MissingRepository } from "./missing-repository";
@@ -19,13 +24,14 @@ import { CommitList, type Commit, type HistoryMetadata } from "./history/commit-
 import { UndoCommit, UndoDialog } from "./history/undo-commit";
 import { DiscardDialog, type DiscardRequest } from "./changes/discard-changes";
 import type { Confirmations } from "./window/settings";
-import { RepositoriesList, repositoryMenu } from "./repositories-list/repositories-list";
+import { RepositoriesList, openInEditor, repositoryMenu } from "./repositories-list/repositories-list";
 import { copyAction, showMenu } from "./lib/action-menu";
 import { useRepositoryWatch } from "./lib/repository-watch";
 
 interface Snapshot {
 	merge : MergeState | null;
 	stash : string | null;
+	can_stash : boolean;
 	metadata : HistoryMetadata;
 	branch : string;
 	head : string | null;
@@ -35,6 +41,7 @@ interface Snapshot {
 	remotes : string[];
 }
 interface Props extends RepositoryActions {
+	onWorktree : (path : string) => Promise<void>;
 	confirmations : Confirmations;
 	path : string;
 	onLocate : (folder : string) => Promise<void>;
@@ -45,6 +52,29 @@ const basename = (path : string) : string => path.split(/[\\/]/).pop() || path;
 const canCommit = (kind : string) : boolean => kind !== "mixed" && kind !== "conflict";
 
 type DiscardLine = (index : number) => void;
+const DiffFind = ({ text, close } : { text : string; close : () => void }) : React.JSX.Element => {
+	const [query, setQuery] = useState<string>("");
+	const [index, setIndex] = useState<number>(0);
+	const [count, setCount] = useState<number>(0);
+	useEffect(() : (() => void) => {
+		const rows : HTMLElement[] = query ? Array.from(document.querySelectorAll<HTMLElement>(".diff-lines > div"))
+			.filter((row : HTMLElement) : boolean => (row.lastChild?.textContent ?? "").toLowerCase().includes(query.toLowerCase())) : [];
+		setCount(rows.length);
+		const row : HTMLElement | undefined = rows[index % rows.length];
+		row?.classList.add("found-line");
+		row?.scrollIntoView({ block : "center" });
+		return () : void => row?.classList.remove("found-line");
+	}, [text, query, index]);
+	const step = (by : number) : void => { if (count) setIndex((index + by + count) % count); };
+	return <div className="diff-find">
+		<input type="search" placeholder="Find in diff" value={query} autoFocus
+			onChange={(event : React.ChangeEvent<HTMLInputElement>) : void => { setQuery(event.target.value); setIndex(0); }}
+			onKeyDown={(event : React.KeyboardEvent) : void => { if (event.key === "Enter") step(event.shiftKey ? -1 : 1); }} />
+		<span>{count ? index % count + 1 : 0} / {count}</span>
+		<Button onClick={() : void => step(-1)}>Previous</Button><Button onClick={() : void => step(1)}>Next</Button>
+		<Button onClick={close}>Close</Button>
+	</div>;
+};
 const Diff = React.memo(({ text, onDiscard } : { text : string; onDiscard ?: DiscardLine }) : React.JSX.Element => {
 	let left : number = 0;
 	let right : number = 0;
@@ -81,6 +111,17 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [tab, setTab] = useState<number>(0);
 	const [menu, setMenu] = useState<"repo" | "branch" | null>(null);
 	const [newBranch, setNewBranch] = useState<string | null>(null);
+	const [operation, setOperation] = useState<{ action : string; original ?: string } | null>(null);
+	const [showFilter, setShowFilter] = useState<boolean>(true);
+	const [finding, setFinding] = useState<boolean>(false);
+	const [focusTarget, setFocusTarget] = useState<string>("");
+	React.useLayoutEffect(() : void => {
+		if (!focusTarget) return;
+		document.querySelector<HTMLInputElement>(focusTarget)?.focus();
+		setFocusTarget("");
+	}, [focusTarget]);
+	const [width, setWidth] = useState<number | null>(null);
+	const [fetching, setFetching] = useState<boolean>(false);
 	const [mergeOpen, setMergeOpen] = useState<boolean>(false);
 	const [hiddenMerge, setHiddenMerge] = useState<string | null>(null);
 	const [mergeMessage, setMergeMessage] = useState<string>("");
@@ -98,6 +139,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [destination, setDestination] = useState<Destination | null>(null);
 	const [deletion, setDeletion] = useState<Destination | null>(null);
 	const [restoring, setRestoring] = useState<boolean>(false);
+	const [stashRequest, setStashRequest] = useState<Snapshot | null>(null);
+	const [stashing, setStashing] = useState<boolean>(false);
 	const [loading, setLoading] = useState<boolean>(true);
 	const [request, setRequest] = useState<{ background : boolean; refs : boolean }>({ background : false, refs : true });
 	const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -112,7 +155,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [undo, setUndo] = useState<Commit | null>(null);
 	const [discard, setDiscard] = useState<DiscardRequest | null>(null);
 	const [discarding, setDiscarding] = useState<boolean>(false);
-	const disabled : boolean = saving || loading || !!switching || discarding || restoring;
+	const disabled : boolean = saving || loading || !!switching || discarding || restoring || stashing || fetching;
 	const backgroundRefresh = React.useCallback((refs : boolean) : void => {
 		setRefreshing(true);
 		setRequest({ background : true, refs });
@@ -135,20 +178,6 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		return () : void => { active = false; };
 	}, [path, data?.branch, data?.head, refsVersion]);
 	const refresh = React.useCallback(() : void => setRequest({ background : false, refs : true }), []);
-	useEffect(() : (() => void) => {
-		const execute = (event : Event) : void => {
-			if (disabled) return;
-			const command : string = (event as CustomEvent<string>).detail;
-			if (!data && command !== "refresh") return;
-			setMenu(command === "branch" ? "branch" : null);
-			if (command === "branch") return;
-			else if (command === "new-branch") setNewBranch("");
-			else if (command === "refresh") { refresh(); props.onRefresh(); }
-			else { setTab(command === "history" ? 1 : 0); setChosen(""); }
-		};
-		window.addEventListener("workspace-command", execute);
-		return () : void => window.removeEventListener("workspace-command", execute);
-	}, [disabled, data, props.onRefresh]);
 	useEffect(() : (() => void) => {
 		let active : boolean = true;
 		if (!request.background) {
@@ -175,9 +204,11 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		return () : void => { active = false; };
 	}, [path, request]);
 	useEffect(() : (() => void) => {
-		const escape = (event : KeyboardEvent) : void => { if (event.key === "Escape") setMenu(null); };
-		window.addEventListener("keydown", escape);
-		return () : void => window.removeEventListener("keydown", escape);
+		const onKeyDown = (event : KeyboardEvent) : void => {
+			if (event.key === "Escape") { setMenu(null); setFinding(false); }
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () : void => window.removeEventListener("keydown", onKeyDown);
 	}, []);
 
 	const changes : boolean = tab === 0;
@@ -255,6 +286,25 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			</button>
 		</div>;
 	}), [visible, data, file, saving, disabled, excluded, path, requestDiscard]);
+	const stashAll = async () : Promise<void> => {
+		if (disabled || !stashRequest?.head) return;
+		const { branch, head, files } = stashRequest;
+		setStashing(true);
+		setMergeMessage("");
+		try {
+			await invoke("stash_all_changes", { path, branch, head, files });
+			setTab(0);
+			setChosen("");
+			setFilter("");
+		} catch (reason : unknown) {
+			setMergeMessage(String(reason));
+		} finally {
+			setStashRequest(null);
+			setStashing(false);
+			setLoading(true);
+			refresh();
+		}
+	};
 	const restore = async () : Promise<void> => {
 		if (disabled || !data?.stash || files.length) return;
 		setRestoring(true);
@@ -316,7 +366,80 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const undoable : Commit | undefined = !disabled && !checking && !data?.merge && data?.head &&
 		data.metadata.undoable && data.branches.includes(data.branch) && (!push || push.unpublished.includes(data.head))
 		? data.history.find(([id] : Commit) : boolean => id === data.head) : undefined;
-	return <main className="repository-workspace">
+	useEffect(() : (() => void) => {
+		const execute = async (event : Event) : Promise<void> => {
+			if (disabled) return;
+			const command : string = (event as CustomEvent<string>).detail;
+			if (command === "repo" || command === "branch") { setMenu(menu === command ? null : command); return; }
+			closeMenu();
+			if (command === "refresh") { refreshAll(); return; }
+			if (command === "remove") { props.onRemove(path); return; }
+			if (!data) return;
+			const { head, branch } = data;
+			setError("");
+			try {
+				switch (command) {
+					case "changes": case "history": case "toggle":
+						setTab(command === "toggle" ? 1 - tab : Number(command === "history"));
+						setChosen("");
+						break;
+					case "summary": case "filter": case "find": {
+						if (command === "find") setFinding(true);
+						else {
+							setTab(0);
+							if (command === "filter") {
+								setShowFilter(!changes || !showFilter);
+								if (changes && showFilter) { setFilter(""); return; }
+							}
+						}
+						const selector : string = command === "find" ? ".diff-find input" : command === "summary" ? ".commit-box input" : ".filter-files input";
+						setFocusTarget(selector);
+						break;
+					}
+					case "narrow": case "widen": {
+						const current : number = document.querySelector("main.repository-workspace aside")?.getBoundingClientRect().width ?? 280;
+						setWidth(Math.max(220, Math.min(window.innerWidth * 0.6, current + (command === "widen" ? 30 : -30))));
+						break;
+					}
+					case "commit": if (changes) await submit(); break;
+					case "stash": if (data.can_stash && !data.merge) setStashRequest(data); break;
+					case "stash-diff": if (data.stash) setOperation({ action : command }); break;
+					case "discard":
+						if (files.length && !data.merge && !Object.values(data.files).includes("conflict")) {
+							requestDiscard({ branch, head, files : data.files, all : true });
+						}
+						break;
+					case "new-branch": if (!data.merge) setNewBranch(""); break;
+					case "merge": if (head && !data.merge && data.branches.includes(branch)) setMergeOpen(true); break;
+					case "editor": case "choose-editor": await openInEditor(path, command === "choose-editor"); break;
+					case "explorer": await invoke("show_in_explorer", { path }); break;
+					case "github": case "branch-web": case "compare-web": case "issue": case "shell": case "copilot":
+						await invoke("open_repository_tool", { path, tool : command, branch });
+						break;
+					case "pr": await invoke("create_pull_request", { path, source : "origin", branch }); break;
+					case "push":
+						if (canPush && push) setPushOpen(true);
+						else setMergeMessage(pushError || (checking ? "Checking push status…" : "No pending push."));
+						break;
+					case "fetch":
+						setFetching(true);
+						setMergeMessage("Fetching…");
+						try {
+							setMergeMessage(await invoke<string>("repository_operation", { path, request : { action : command, branch, head, value : "" } }));
+							refresh();
+						} finally { setFetching(false); }
+						break;
+					case "worktrees": case "worktree": case "delete": case "compare": case "preview": case "rename":
+					case "pull": case "rebase": case "squash": case "update":
+						if (!data.merge) setOperation({ action : command, original : command === "rename" ? branch : undefined });
+						break;
+				}
+			} catch (reason : unknown) { setMergeMessage(String(reason)); }
+		};
+		window.addEventListener("workspace-command", execute);
+		return () : void => window.removeEventListener("workspace-command", execute);
+	});
+	return <main className="repository-workspace" style={width ? { "--sidebar" : "min(" + width + "px, 60vw)" } as React.CSSProperties : undefined}>
 		<Toolbar id="desktop-app-toolbar">
 			<ToolbarButton description="Current repository" title={basename(path)} tooltip={path} icon={repo} ariaExpanded={menu === "repo"}
 				onContextMenu={(event : React.MouseEvent) : void => repositoryMenu(event, path, props, closeMenu)}
@@ -366,8 +489,37 @@ export const Repository = (props : Props) : React.JSX.Element => {
 					onNew={(name : string) : void => { closeMenu(); setNewBranch(name); }}
 					onSelect={(target : Destination) : void => { closeMenu(); void switchBranch(target); }}
 					onDelete={(target : Destination) : void => { closeMenu(); setDeletion(target); }}
+					onRename={(original : string) : void => { closeMenu(); setOperation({ action : "rename", original }); }}
 					onMerge={() : void => { closeMenu(); setMergeOpen(true); }} />}
 		</>}
+		{operation && data && <OperationDialog {...operation} path={path} workspace={data}
+			onOpen={async (root : string) : Promise<void> => { await props.onWorktree(root); setOperation(null); }}
+			onDelete={async (target : string) : Promise<void> => {
+				if (files.length) throw new Error("Commit or stash your changes before switching to delete this branch.");
+				if (!data.branches.includes(data.branch)) throw new Error("Check out a local branch first.");
+				await invoke("switch_branch", { path, request : { target, remote : false, strategy : null,
+					branch : data.branch, head : data.head, files : data.files } });
+				setOperation(null);
+				setDeletion({ target : data.branch, remote : false });
+				refresh();
+			}}
+			onClose={(message ?: string) : void => {
+				setOperation(null);
+				if (message !== undefined) { setMergeMessage(message); refresh(); }
+			}} />}
+		{stashRequest && <DialogStackContext.Provider value={{ isTopMost : true }}>
+			<Dialog id="stash-all-changes" title="Stash all changes?" onSubmit={stashAll}
+				onDismissed={() : void => setStashRequest(null)} disabled={stashing} loading={stashing} dismissDisabled={stashing}>
+				<DialogContent>
+					<p>Stash all changes on <strong>{stashRequest.branch}</strong>, including unchecked and untracked files?</p>
+					<p>You can restore them from Changes on this branch.</p>
+					{stashRequest.stash && <p>Your existing stash will be kept. Restore the newest stash first.</p>}
+				</DialogContent>
+				<DialogFooter>
+					<OkCancelButtonGroup okButtonText="Stash all changes" okButtonDisabled={disabled} cancelButtonDisabled={stashing} />
+				</DialogFooter>
+			</Dialog>
+		</DialogStackContext.Provider>}
 		{deletion && <DeleteBranch path={path} branch={deletion} onDismiss={() : void => setDeletion(null)}
 			onFinish={(message : string) : void => {
 				setDeletion(null);
@@ -416,7 +568,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				</TabBar>
 				{changes ? <>
 					<div className="filter-files">
-						<TextBox type="search" placeholder="Filter" ariaLabel="Filter changed files" value={filter} onValueChanged={setFilter} />
+						{showFilter && <TextBox type="search" placeholder="Filter" ariaLabel="Filter changed files" value={filter} onValueChanged={setFilter} />}
 						<label onContextMenu={(event : React.MouseEvent) : void => showMenu(event, [
 							{ label : "Discard all changes…", disabled : disabled || !files.length || Object.values(data?.files ?? {}).includes("conflict"),
 								run : () : void => requestDiscard({ branch : data!.branch, head : data!.head, files : data!.files, all : true }) },
@@ -456,6 +608,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 					}} />}
 			</aside>
 			<section className="workspace-preview">
+				{finding && <DiffFind text={diff} close={() : void => setFinding(false)} />}
 				{file || revision ? <>
 					<header className="selectable-text">{file ?? commit?.[1]}</header>
 					<Diff key={file ?? revision} text={diff || "Loading diff…"}

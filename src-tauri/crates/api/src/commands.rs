@@ -213,6 +213,69 @@ pub async fn delete_branch(path: PathBuf, request: workspace::delete_branch::Bra
 }
 
 #[tauri::command]
+pub async fn repository_operation(path: PathBuf, request: workspace::operations::Request) -> Result<String, String> {
+	in_repository(path, move |root| workspace::operations::execute(&root, request, get_proxy, auth::token)).await
+}
+
+#[tauri::command]
+pub async fn list_worktrees(path: PathBuf) -> Result<Vec<String>, String> {
+	in_repository(path, |root| workspace::operations::worktrees(&root)).await
+}
+
+#[tauri::command]
+pub async fn init_repository(path: PathBuf) -> Result<String, String> {
+	tauri::async_runtime::spawn_blocking(move || {
+		workspace::operations::init(&path)?;
+		let root: String = desktop_git::existing_worktree(&path)?;
+		Database::open_local()?.add_repository(&root).map_err(|error| error.to_string())?;
+		Ok(root)
+	}).await.map_err(|error: tauri::Error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn open_repository_tool(path: PathBuf, tool: String, branch: String) -> Result<(), String> {
+	in_repository(path, move |root| {
+		if tool == "shell" {
+			let system: PathBuf = env::var_os("SystemRoot").ok_or("Windows directory not found.").map(PathBuf::from)?;
+			let mut shell: Command = Command::new(system.join("System32/cmd.exe"));
+			#[cfg(windows)]
+			{
+				use std::os::windows::process::CommandExt;
+				shell.creation_flags(0x00000010); // CREATE_NEW_CONSOLE
+			}
+			return shell.arg("/d").current_dir(root)
+				.spawn().map(|_| ()).map_err(|error| error.to_string());
+		}
+		if tool == "copilot" {
+			let executable: PathBuf = [("LOCALAPPDATA", "Programs/GitHub Copilot/github.exe"), ("ProgramFiles", "GitHub Copilot/github.exe")]
+				.into_iter().filter_map(|(key, name)| env::var_os(key).map(|dir| PathBuf::from(dir).join(name)))
+				.find(|path| path.is_absolute() && path.is_file()).ok_or("GitHub Copilot was not found in the default Windows installation folders.")?;
+			return Command::new(executable).arg("open").arg(root).spawn().map(|_| ()).map_err(|error| error.to_string());
+		}
+		let repo: String = workspace::github_repository(&root).ok_or("No GitHub origin configured.")?;
+		let mut url: tauri::Url = format!("https://github.com/{repo}").parse().map_err(|_| "Invalid repository URL.")?;
+		match tool.as_str() {
+			"github" => {}
+			"issue" => { url.path_segments_mut().map_err(|_| "Invalid URL.")?.extend(["issues", "new"]); }
+			"compare-web" | "branch-web" => {
+				let page: &str = if tool == "compare-web" { "compare" } else { "tree" };
+				url.path_segments_mut().map_err(|_| "Invalid URL.")?.extend([page, &branch]);
+			}
+			_ => return Err("Unknown repository tool.".into()),
+		}
+		open::that(url.as_str()).map_err(|error| error.to_string())
+	}).await
+}
+
+#[tauri::command]
+pub fn toggle_devtools(window: WebviewWindow) {
+	#[cfg(debug_assertions)]
+	if window.is_devtools_open() { window.close_devtools(); } else { window.open_devtools(); }
+	#[cfg(not(debug_assertions))]
+	let _ = window;
+}
+
+#[tauri::command]
 pub async fn branch_info(path: PathBuf) -> Result<workspace::BranchInfo, String> {
 	in_repository(path, |root| workspace::branch_info(&root)).await
 }
@@ -239,6 +302,11 @@ pub async fn create_pull_request(path: PathBuf, source: String, branch: String) 
 #[tauri::command]
 pub async fn switch_branch(path: PathBuf, request: workspace::SwitchRequest) -> Result<(), String> {
 	in_repository(path, move |root| workspace::switch_branch(&root, request, get_proxy, auth::token)).await
+}
+
+#[tauri::command]
+pub async fn stash_all_changes(path: PathBuf, branch: String, head: String, files: BTreeMap<String, String>) -> Result<(), String> {
+	in_repository(path, move |root| workspace::stash_all_changes(&root, &branch, &head, &files).map(|_| ())).await
 }
 
 #[tauri::command]

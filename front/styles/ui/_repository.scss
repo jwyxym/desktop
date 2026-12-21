@@ -331,6 +331,31 @@
 	small { display: block; color: var(--text-secondary-color); }
 }
 
+#shortcut-help, dialog.repository-operation {
+	width: min(530px, 92vw);
+	.dialog-content { max-height: 65vh; overflow: auto; overflow-wrap: anywhere; }
+	[role="alert"] { white-space: pre-wrap; color: var(--color-deleted); }
+	select { width: 100%; }
+	pre { white-space: pre-wrap; }
+	.dialog-content > button { display: block; margin-top: var(--spacing); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+#shortcut-help .dialog-content > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	border-bottom: var(--base-border);
+	padding: var(--spacing-half) 0;
+	kbd { background: var(--box-alt-background-color); padding: 2px 5px; border: var(--base-border); border-radius: var(--border-radius); }
+}
+.diff-find {
+	display: flex;
+	align-items: center;
+	gap: var(--spacing-half);
+	padding: var(--spacing-half);
+	input { min-width: 0; flex: 1; }
+}
+.diff-lines .found-line { outline: 2px solid var(--button-background); outline-offset: -2px; }
+
 #delete-branch {
 	overflow-wrap: anywhere;
 	label { display: flex; align-items: baseline; gap: var(--spacing); margin-top: var(--spacing); }

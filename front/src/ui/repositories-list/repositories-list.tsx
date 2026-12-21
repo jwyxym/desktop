@@ -6,6 +6,9 @@ import { Button } from "../lib/button";
 import { TextBox } from "../lib/text-box";
 import { Octicon, repo, search, triangleDown } from "../octicons";
 
+export const openInEditor = (path : string, choose : boolean = false) : Promise<void> =>
+	invoke("open_in_editor", { path, choose });
+
 interface Props extends RepositoryActions {
 	path : string;
 	changed : boolean;
@@ -17,8 +20,8 @@ export const repositoryMenu = (event : React.MouseEvent, path : string, actions 
 	const target : string | null | undefined = actions.targets.get(path);
 	const items : MenuAction[] = [
 		{ label : "Show in Explorer", run : () : Promise<void> => invoke("show_in_explorer", { path }) },
-		{ label : "Open in editor", run : () : Promise<void> => invoke("open_in_editor", { path, choose : false }) },
-		{ label : "Choose editor and open…", run : () : Promise<void> => invoke("open_in_editor", { path, choose : true }) },
+		{ label : "Open in editor", run : () : Promise<void> => openInEditor(path) },
+		{ label : "Choose editor and open…", run : () : Promise<void> => openInEditor(path, true) },
 		copyAction("Copy repo name", path.split(/[\\/]/).pop() || path),
 		{ label : "Copy repo URL", run : async () : Promise<void> => {
 			const url : string = await invoke<string>("repository_url", { path });

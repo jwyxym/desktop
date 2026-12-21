@@ -79,9 +79,25 @@ fn checked(root: &Path, branch: &str, head: Option<&str>) -> Result<Workspace, S
 		return Err("The checkout changed. Refresh and try again.".into());
 	}
 	if repo.state().is_some() || current.files.values().any(|kind| kind == "conflict") {
-		return Err("Finish the current Git operation before switching or restoring changes.".into());
+		return Err("Finish the current Git operation first.".into());
 	}
 	Ok(current)
+}
+
+pub fn stash_all_changes(root: &Path, branch: &str, head: &str, files: &BTreeMap<String, String>) -> Result<String, String> {
+	let current: Workspace = checked(root, branch, Some(head))?;
+	if !current.can_stash || &current.files != files {
+		return Err("The branch or file list changed. Review your changes before stashing.".into());
+	}
+	let previous: Option<String> = latest(root, branch)?;
+	// Stash uses the :/ pathspec internally when cleaning untracked files.
+	run(git_command(root).args(["stash", "push", "--include-untracked", "--message", &marker(branch)]))?;
+	let id: String = latest(root, branch)?.filter(|id| Some(id) != previous.as_ref())
+		.ok_or("Could not verify the new stash. Review the stash list and working tree.")?;
+	if !checked(root, branch, Some(head))?.files.is_empty() {
+		return Err("Changes were stashed, but some files remain in the working tree.".into());
+	}
+	Ok(id)
 }
 
 pub fn restore_stash(root: &Path, branch: &str, head: &str, id: &str) -> Result<(), String> {
@@ -139,16 +155,8 @@ pub fn switch_branch(
 		}
 	}
 	if matches!(strategy, Some(Strategy::Leave)) {
-		if head.is_none() || !current.branches.contains(&branch) {
-			return Err("Check out a local branch with a commit before stashing.".into());
-		}
-		let previous: Option<String> = latest(root, &branch)?;
-		// Stash uses the :/ pathspec internally when cleaning untracked files.
-		run(git_command(root).args(["stash", "push", "--include-untracked", "--message", &marker(&branch)]))?;
-		saved = latest(root, &branch)?;
-		if saved.is_none() || saved == previous || !checked(root, &branch, head.as_deref())?.files.is_empty() {
-			return Err("Could not verify a clean checkout. Review the stash and remaining files before switching.".into());
-		}
+		let tip: &str = head.as_deref().ok_or("Make a commit before stashing.")?;
+		saved = Some(stash_all_changes(root, &branch, tip, &files)?);
 	}
 	let mut command: Command = git(root);
 	command.args(["switch", "--no-guess", "--no-overwrite-ignore"]);

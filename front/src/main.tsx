@@ -197,11 +197,11 @@ const App = () : React.JSX.Element => {
 		message, repositories, targets
 	};
 	return <>
-		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount}
+		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount} onCreated={select}
 			confirmations={confirmations} onConfirmations={setConfirmations} />
 		<ActionMenu />
 		{loading ? <p role="status">Loading repositories…</p> : selected ? <Repository key={selected} path={selected} {...actions}
-			confirmations={confirmations} onLocate={(folder : string) : Promise<void> => selectSaved(selected, folder)} onHome={() : void => setSelected(null)} />
+			confirmations={confirmations} onWorktree={open} onLocate={(folder : string) : Promise<void> => selectSaved(selected, folder)} onHome={() : void => setSelected(null)} />
 			: <NoRepositoriesView {...actions} />}
 		{action === "add" ? <AddExistingRepository onDismissed={() : void => setAction(null)} onAdded={select} />
 			: action === "clone" ? <CloneDialog close={close} open={open} />

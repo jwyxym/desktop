@@ -60,13 +60,15 @@ pub struct Workspace {
 	remotes: Vec<String>,
 	metadata: HistoryMetadata,
 	stash: Option<String>,
+	can_stash: bool,
 	merge: Option<conflicts::MergeState>,
 }
 
 pub mod conflicts;
+pub mod operations;
 pub mod delete_branch;
 mod branches;
-pub use branches::{BranchInfo, SwitchRequest, branch_info, restore_stash, switch_branch};
+pub use branches::{BranchInfo, SwitchRequest, branch_info, restore_stash, stash_all_changes, switch_branch};
 mod history;
 mod discard;
 pub use discard::discard_changes;
@@ -129,7 +131,9 @@ fn inspect(repo: &Repository, include_history: bool) -> gix::Result<Workspace> {
 	} else {
 		None
 	};
-	Ok(Workspace { branch, head, files, history, branches, remotes, metadata, stash, merge: None })
+	let can_stash: bool = head.is_some() && branches.contains(&branch) && !files.is_empty()
+		&& repo.state().is_none() && !files.values().any(|kind| kind == "conflict");
+	Ok(Workspace { branch, head, files, history, branches, remotes, metadata, stash, can_stash, merge: None })
 }
 
 /// Merge an existing local or remote-tracking ref without switching or fetching.
@@ -216,6 +220,10 @@ pub fn preview(root: &Path, file: Option<String>, revision: Option<String>) -> R
 			command.args(["--cached", "--", &name]);
 		}
 	}
+	read_preview(&mut command)
+}
+
+fn read_preview(command: &mut Command) -> Result<String, String> {
 	let mut child: Child = command.stdout(Stdio::piped()).stderr(Stdio::null())
 		.spawn().map_err(|error| format!("Cannot start Git: {error}"))?;
 	let mut data: Vec<u8> = Vec::new();
