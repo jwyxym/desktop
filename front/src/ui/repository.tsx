@@ -11,6 +11,7 @@ import { DialogContent } from "./dialog/content";
 import { DialogFooter } from "./dialog/footer";
 import { OkCancelButtonGroup } from "./dialog/ok-cancel-button-group";
 import { Octicon, repo, gitBranch, sync, arrowUp, triangleDown, triangleUp, diffAdded, diffModified, diffRemoved } from "./octicons";
+import { githubError, reconnect, signInRequired } from "./window/github-session";
 import { PushDialog, branchPending, pushSelection, type PushStatus } from "./push";
 import { Branches } from "./branches/branches";
 import { MergeBranch } from "./branches/merge-branch";
@@ -147,7 +148,10 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [refreshing, setRefreshing] = useState<boolean>(false);
 	const [refsVersion, setRefsVersion] = useState<number>(0);
 	useEffect(() : (() => void) => {
-		const recheck = () : void => setRefsVersion((value : number) : number => value + 1);
+		const recheck = () : void => {
+			setMergeMessage((message : string) : string => message === signInRequired ? "" : message);
+			setRefsVersion((value : number) : number => value + 1);
+		};
 		window.addEventListener("github-auth-changed", recheck);
 		return () : void => window.removeEventListener("github-auth-changed", recheck);
 	}, []);
@@ -179,7 +183,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			invoke<PushStatus | null>("push_status", { path, cached : false }).then((result : PushStatus | null) : void => {
 				verified = true;
 				if (active) setPush(matches(result) ? result : null);
-			}).catch((reason : unknown) : void => { if (active) setPushError(String(reason)); })
+			}).catch((reason : unknown) : void => { if (active) setPushError(githubError(reason)); })
 				.finally(() : void => { if (active) setChecking(false); });
 		}
 		return () : void => { active = false; };
@@ -377,6 +381,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const requestPush = async (status : PushStatus) : Promise<void> => {
 		if (disabled) return;
 		closeMenu();
+		if (pushError === signInRequired) { reconnect(); return; }
 		const branch : boolean = branchPending(status);
 		const tags : string[] = Object.keys(status.tags);
 		const ask : boolean = branch ? (status.tip ? props.confirmations.push : props.confirmations.publish) : props.confirmations.pushTag;
@@ -393,7 +398,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			finishPush("Pushed to " + status.remote + "." + skipped);
 		} catch (reason : unknown) {
 			setMergeMessage(String(reason));
-			refresh();
+			if (reason === signInRequired) reconnect();
+			else refresh();
 		} finally { setPushing(false); }
 	};
 	const undoable : Commit | undefined = !disabled && !checking && !data?.merge && data?.head &&
@@ -456,7 +462,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						break;
 					case "pr": await invoke("create_pull_request", { path, source : "origin", branch }); break;
 					case "push":
-						if (canPush && push) await requestPush(push);
+						if (pushError === signInRequired) reconnect();
+						else if (canPush && push) await requestPush(push);
 						else setMergeMessage(pushError || (checking ? "Checking push status…" : "No pending push."));
 						break;
 					case "fetch":

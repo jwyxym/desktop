@@ -1,3 +1,4 @@
+import { githubError, reconnect, signInRequired } from "./window/github-session";
 import React, { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "./dialog/dialog";
@@ -25,7 +26,11 @@ export const branchPending = (status : PushStatus) : boolean => !status.blocked 
 export const pushSelection = async (path : string, status : PushStatus, branch : boolean, tags : string[]) : Promise<void> => {
 	const { head, branch : local, target, destination, tip } = status;
 	const selected : Record<string, string> = Object.fromEntries(tags.map((name : string) : [string, string] => [name, status.tags[name]]));
-	await invoke("push_repository", { path, request : { head, branch : local, target, destination, tip, include_branch : branch, tags : selected } });
+	try {
+		await invoke("push_repository", { path, request : { head, branch : local, target, destination, tip, include_branch : branch, tags : selected } });
+	} catch (reason : unknown) {
+		throw githubError(reason);
+	}
 };
 
 interface Props {
@@ -49,6 +54,11 @@ export const PushDialog = ({ path, status, close } : Props) : React.JSX.Element 
 			await pushSelection(path, status, branch, tags);
 			close("Pushed to " + status.remote + ".");
 		} catch (reason : unknown) {
+			if (reason === signInRequired) {
+				close();
+				reconnect();
+				return;
+			}
 			setError(String(reason));
 			setBusy(false);
 		}

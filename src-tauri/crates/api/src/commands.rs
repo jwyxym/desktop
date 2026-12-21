@@ -79,24 +79,50 @@ where
 	}).await.map_err(|error: tauri::Error| error.to_string())?
 }
 
+// Called only by Git operations running on the blocking worker pool.
+fn git_token() -> Result<Option<String>, String> {
+	tokio::runtime::Handle::current().block_on(auth::token(&get_proxy()?))
+}
+
+async fn check_or_push(path: PathBuf, request: Option<PushRequest>) -> Result<Option<PushStatus>, String> {
+	let proxy: String = get_proxy()?;
+	let git_proxy: String = proxy.clone();
+	let (result, rejected): (Option<PushStatus>, Option<String>) = in_repository(path, move |root| {
+		let mut used: Option<String> = None;
+		let status: Result<Option<PushStatus>, String> = push::inspect(&root, &git_proxy, || {
+			used = git_token()?;
+			Ok(used.clone())
+		}, request);
+		if used.is_some() && status.as_ref().is_err_and(|reason| reason == push::GITHUB_AUTH_FAILED) {
+			return Ok((None, used));
+		}
+		Ok((status?, None))
+	}).await?;
+	if let Some(value) = rejected {
+		auth::verify_session(&proxy, &value).await?;
+		return Err("GitHub verified your account but Git authentication failed. Check the push URL, repository access and proxy.".into());
+	}
+	Ok(result)
+}
+
 #[tauri::command]
 pub async fn push_status(path: PathBuf, cached: Option<bool>) -> Result<Option<PushStatus>, String> {
 	if cached == Some(true) {
 		return in_repository(path, |root| push::cached(&root)).await;
 	}
-	in_repository(path, |root| push::inspect(&root, &get_proxy()?, auth::token, None)).await
+	check_or_push(path, None).await
 }
 
 #[tauri::command]
 pub async fn push_repository(path: PathBuf, request: PushRequest) -> Result<(), String> {
-	in_repository(path, move |root| push::inspect(&root, &get_proxy()?, auth::token, Some(request)).map(|_| ())).await
+	check_or_push(path, Some(request)).await.map(|_| ())
 }
 
 #[tauri::command]
 pub async fn commit_tags(path: PathBuf, sha: String, source: String) -> Result<Option<TagList>, String> {
 	in_repository(path, move |root| {
 		let proxy: String = if source == "local" { String::new() } else { get_proxy()? };
-		TagSource::open(&root, &source, &proxy, auth::token)?.map(|location| location.list(&sha)).transpose()
+		TagSource::open(&root, &source, &proxy, git_token)?.map(|location| location.list(&sha)).transpose()
 	}).await
 }
 
@@ -104,7 +130,7 @@ pub async fn commit_tags(path: PathBuf, sha: String, source: String) -> Result<O
 pub async fn delete_tag(path: PathBuf, sha: String, source: String, name: String, oid: String, destination: String) -> Result<(), String> {
 	in_repository(path, move |root| {
 		let proxy: String = if source == "local" { String::new() } else { get_proxy()? };
-		let location: TagSource<'_> = TagSource::open(&root, &source, &proxy, auth::token)?.ok_or("Remote no longer configured.")?;
+		let location: TagSource<'_> = TagSource::open(&root, &source, &proxy, git_token)?.ok_or("Remote no longer configured.")?;
 		location.delete(&sha, &name, &oid, &destination)
 	}).await
 }
@@ -114,7 +140,8 @@ pub async fn undo_commit(path: PathBuf, branch: String, head: String, offline: b
 	in_repository(path, move |root| {
 		// Local HEAD, branch, remote-tracking refs and index are always checked by undo_commit.
 		if !offline {
-			if let Some(status) = push::inspect(&root, &get_proxy()?, auth::token, None)? {
+			if let Some(status) = push::inspect(&root, &get_proxy()?, git_token, None)
+				.map_err(|reason| if reason == push::GITHUB_AUTH_FAILED { "Cannot verify remote history. Check GitHub sign-in.".to_owned() } else { reason })? {
 				if !status.is_unpushed(&head) {
 					return Err("This commit is no longer pending push. Refresh the repository.".into());
 				}
@@ -212,12 +239,12 @@ pub async fn preview_branch_deletion(path: PathBuf, name: String, remote: bool) 
 
 #[tauri::command]
 pub async fn delete_branch(path: PathBuf, request: workspace::delete_branch::BranchDeletion, delete_remote: bool, force: bool) -> Result<(), String> {
-	in_repository(path, move |root| workspace::delete_branch::delete(&root, request, delete_remote, force, get_proxy, auth::token)).await
+	in_repository(path, move |root| workspace::delete_branch::delete(&root, request, delete_remote, force, get_proxy, git_token)).await
 }
 
 #[tauri::command]
 pub async fn repository_operation(path: PathBuf, request: workspace::operations::Request) -> Result<String, String> {
-	in_repository(path, move |root| workspace::operations::execute(&root, request, get_proxy, auth::token)).await
+	in_repository(path, move |root| workspace::operations::execute(&root, request, get_proxy, git_token)).await
 }
 
 #[tauri::command]
@@ -296,7 +323,7 @@ pub async fn create_pull_request(path: PathBuf, source: String, branch: String) 
 
 #[tauri::command]
 pub async fn switch_branch(path: PathBuf, request: workspace::SwitchRequest) -> Result<(), String> {
-	in_repository(path, move |root| workspace::switch_branch(&root, request, get_proxy, auth::token)).await
+	in_repository(path, move |root| workspace::switch_branch(&root, request, get_proxy, git_token)).await
 }
 
 #[tauri::command]
@@ -435,7 +462,7 @@ pub async fn clone_repository(
 	}
 	let worker: Arc<CloneJob> = job.clone();
 	let mut handle: JoinHandle<Result<(), String>> = task::spawn_blocking(move || {
-		let token: Option<String> = if desktop_git::github_https(&url) { auth::token()? } else { None };
+		let token: Option<String> = if desktop_git::github_https(&url) { git_token()? } else { None };
 		worker.run(&url, &destination, depth, token, &get_proxy()?)
 	});
 	let mut timer: Interval = time::interval(Duration::from_millis(150));
@@ -468,7 +495,7 @@ async fn repository_secrets(path: PathBuf, target: String, token: Option<String>
 	}
 	let token: String = match token {
 		Some(value) => value,
-		None => auth::token()?.ok_or("Sign in to GitHub first.")?,
+		None => auth::token(&get_proxy()?).await?.ok_or("Sign in to GitHub first.")?,
 	};
 	RepositorySecrets::new(&get_proxy()?, token, &github)
 }
@@ -494,13 +521,13 @@ pub fn github_account() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn github_sign_out() -> Result<(), String> {
-	auth::sign_out()
+pub async fn github_sign_out() -> Result<(), String> {
+	auth::sign_out().await
 }
 
 #[tauri::command]
 pub async fn github_login(login: State<'_, Login>, method: String, code: Channel<String>) -> Result<String, String> {
-	login.start(&get_proxy()?, &method, "Ov23lijxslszYUpAVXDq", move |value: String| {
+	login.start(&get_proxy()?, &method, move |value: String| {
 		code.send(value).ok();
 	}).await
 }

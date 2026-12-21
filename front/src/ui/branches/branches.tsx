@@ -1,3 +1,4 @@
+import { githubError, reconnect, signInRequired } from "../window/github-session";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { TabBar } from "../tab-bar";
@@ -78,8 +79,7 @@ export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete,
 			if (active) setPulls(items);
 		}).catch((reason : unknown) : void => {
 			if (!active) return;
-			setError(String(reason));
-			if (reason === "github_reauthentication_required") window.dispatchEvent(new Event("github-auth-rejected"));
+			setError(githubError(reason));
 		})
 			.finally(() : void => { if (active) setLoading(false); });
 		return () : void => { active = false; };
@@ -140,9 +140,9 @@ export const Branches = ({ path, workspace, disabled, onNew, onSelect, onDelete,
 					{Object.entries(repos).map(([key, name] : [string, string]) : React.JSX.Element =>
 						<option key={key} value={key}>{key} · {name}</option>)}
 				</select>}
-				{!repo && info ? <p>No GitHub remote configured.</p> : error === "github_reauthentication_required" ?
-					<p role="alert">GitHub rejected your saved credentials (401).<br />
-						<Button onClick={() : void => { window.dispatchEvent(new Event("github-reauthorize")); }}>Sign in again</Button>
+				{!repo && info ? <p>No GitHub remote configured.</p> : error === signInRequired ?
+					<p role="alert">{signInRequired}<br />
+						<Button onClick={reconnect}>Sign in again</Button>
 					</p> : error ? <p role="alert">{error}</p> :
 					loading || !info ? <p role="status">Loading pull requests…</p> : filtered.length ?
 						filtered.map((pr : PullRequest) : React.JSX.Element => <button type="button" className="branch-item" key={pr.number}

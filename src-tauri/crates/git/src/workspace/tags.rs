@@ -61,8 +61,11 @@ impl<'a> TagSource<'a> {
 		}
 		if let Some(token) = &self.token {
 			let auth: String = STANDARD.encode(format!("x-access-token:{token}"));
+			// The app supplies credentials for this request. Do not let Git
+			// Credential Manager prompt or replace them with another account.
 			command.env("DESKTOP_GITHUB_AUTH", format!("Authorization: Basic {auth}"))
-				.args(["-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
+				.args(["-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
+					"-c", "http.https://github.com/.extraHeader=",
 					"--config-env=http.https://github.com/.extraHeader=DESKTOP_GITHUB_AUTH"]);
 		}
 		command

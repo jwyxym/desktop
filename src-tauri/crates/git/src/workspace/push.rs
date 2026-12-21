@@ -37,6 +37,8 @@ impl PushStatus {
 	}
 }
 
+pub const GITHUB_AUTH_FAILED: &str = "github_git_auth_failed";
+
 // Git stderr may include URLs, credentials and server-supplied text. Only return
 // fixed descriptions, the operation name and the process exit status to the UI.
 fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
@@ -47,8 +49,13 @@ fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
 	let has = |patterns: &[&str]| -> bool { patterns.iter().any(|pattern| error.contains(pattern)) };
 	let reason: &str = if has(&["407", "proxy authentication"]) {
 		"Proxy authentication required."
-	} else if has(&["authentication failed", "invalid username", "invalid credentials", "401", "could not read username", "could not read password", "terminal prompts disabled"]) {
-		"Git authentication failed. Sign in to GitHub again."
+	} else if has(&["authentication failed", "invalid username", "invalid credentials", "error: 401",
+		"could not read username", "could not read password", "terminal prompts disabled",
+		"user interactivity", "unable to get password from user", "unable to get username from user"]) {
+		if command.get_envs().any(|(key, value)| key == "DESKTOP_GITHUB_AUTH" && value.is_some()) {
+			return Err(GITHUB_AUTH_FAILED.into());
+		}
+		"Git needs credentials and cannot prompt in the background. Sign in or check the remote credentials."
 	} else if has(&["repository not found", "error: 404"]) {
 		"Repository not found or inaccessible. Check the push URL and account access."
 	} else if has(&["support for password", "write access", "403", "permission denied", "access denied"]) {

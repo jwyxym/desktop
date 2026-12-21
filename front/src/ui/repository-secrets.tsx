@@ -1,4 +1,5 @@
 import { ConfirmationContext, type Confirmations } from "./window/settings";
+import { githubError } from "./window/github-session";
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Dialog, DialogStackContext } from "./dialog/dialog";
@@ -48,7 +49,7 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 			setError("");
 			invoke<SecretInfo[]>("list_repository_secrets", { path, target, token : credentials })
 				.then((result : SecretInfo[]) : void => { if (active) setItems(result); })
-				.catch((reason : unknown) : void => { if (active) setError(String(reason)); })
+				.catch((reason : unknown) : void => { if (active) setError(githubError(reason)); })
 				.finally(() : void => { if (active) setLoading(false); });
 		}
 		return () : void => { active = false; };
@@ -80,7 +81,7 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 			setNotice((remove ? "Deleted " : "Saved ") + secret + ".");
 			reload();
 		} catch (reason : unknown) {
-			setError(String(reason));
+			setError(githubError(reason));
 		} finally {
 			setBusy(false);
 		}

@@ -130,7 +130,7 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 							<Button onClick={() : Promise<void> => navigator.clipboard.writeText(code).catch(fail)}>Copy code</Button>
 							<Button onClick={() : Promise<void> => invoke<void>("github_page", { page : "device" }).catch(fail)}>Open GitHub</Button>
 						</> : <p role="status">Connecting to GitHub...</p> : <>
-							{rejected && <p role="alert">GitHub rejected the saved credentials. Sign in again to reconnect.</p>}
+							{rejected && <p role="alert">GitHub rejected the saved credentials or the session expired. Sign in again to reconnect.</p>}
 							<p>Authorize repository access for HTTPS cloning and Actions secrets. Desktop Rust stores your token in Windows Credential Manager.</p>
 							<Button onClick={() : Promise<void> => login("oauth")}>Sign in with GitHub</Button>
 							<details><summary>Use GitHub CLI instead</summary>

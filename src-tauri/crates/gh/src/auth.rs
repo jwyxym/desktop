@@ -1,16 +1,16 @@
 use std::{
 	process::{Output, Stdio},
 	sync::{Mutex, MutexGuard},
-	time::Duration,
+	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use keyring::{Entry, Error};
 use reqwest::{Client, ClientBuilder, Proxy, Response, Url, redirect::Policy};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::{
 	io::{AsyncBufReadExt, BufReader, Lines},
 	process::{Child, ChildStderr, Command},
-	sync::oneshot::{self, Receiver, Sender},
+	sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard, oneshot::{self, Receiver, Sender}},
 	time::{sleep, timeout},
 };
 
@@ -21,27 +21,95 @@ fn entry() -> Result<Entry, String> {
 	Entry::new("dev.desktop-rs.app.github.com", "Desktop Rust").map_err(|_| STORAGE_ERROR.to_owned())
 }
 
-// The webview only receives the account name, never the saved token.
-fn saved() -> Result<Option<(String, String)>, String> {
+const CLIENT_ID: &str = "Ov23lijxslszYUpAVXDq";
+const REAUTHORIZE: &str = "GitHub sign-in required. Sign in again to reconnect.";
+static SESSION: AsyncMutex<()> = AsyncMutex::const_new(());
+
+#[derive(Serialize, Deserialize)]
+struct Session {
+	login: String,
+	access: String,
+	refresh: Option<String>,
+	expires: Option<u64>,
+	refresh_expires: Option<u64>,
+}
+
+fn now() -> u64 {
+	SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+// Older versions stored just the username and access token, separated by a newline.
+fn saved() -> Result<Option<Session>, String> {
 	match entry()?.get_password() {
+		Ok(value) if value.starts_with('{') => serde_json::from_str(&value).map(Some).map_err(|_| STORAGE_ERROR.into()),
 		Ok(value) => {
 			let (name, token): (&str, &str) = value.split_once('\n').ok_or(STORAGE_ERROR)?;
-			Ok(Some((name.to_owned(), token.to_owned())))
+			Ok(Some(Session {
+				login: name.into(), access: token.into(), refresh: None, expires: None, refresh_expires: None,
+			}))
 		}
 		Err(Error::NoEntry) => Ok(None),
 		Err(_) => Err(STORAGE_ERROR.into()),
 	}
 }
 
+fn store(session: &Session) -> Result<(), String> {
+	let value: String = serde_json::to_string(session).map_err(|_| STORAGE_ERROR)?;
+	entry()?.set_password(&value).map_err(|_| STORAGE_ERROR.into())
+}
+
 pub fn account() -> Result<Option<String>, String> {
-	Ok(saved()?.map(|(name, _)| name))
+	Ok(saved()?.map(|session| session.login))
 }
 
-pub fn token() -> Result<Option<String>, String> {
-	Ok(saved()?.map(|(_, token)| token))
+// GitHub rotates both tokens together. Serialize refreshes and re-read the
+// credential under the lock so parallel Git and API requests share one renewal.
+pub async fn token(proxy: &str) -> Result<Option<String>, String> {
+	let _guard: AsyncMutexGuard<'_, ()> = SESSION.lock().await;
+	let Some(session) = saved()? else { return Ok(None); };
+	let time: u64 = now();
+	if session.expires.is_none_or(|expiry| expiry > time + 300) {
+		return Ok(Some(session.access));
+	}
+	let Some(refresh) = session.refresh.as_deref().filter(|_| session.refresh_expires.is_none_or(|expiry| expiry > time)) else {
+		return if session.expires.is_some_and(|expiry| expiry > time) { Ok(Some(session.access)) } else { Err(REAUTHORIZE.into()) };
+	};
+	let response: Response = client(proxy)?.post("https://github.com/login/oauth/access_token")
+		.header("Accept", "application/json")
+		.form(&[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", refresh)])
+		.send().await.map_err(|_| NETWORK_ERROR)?;
+	let status: u16 = response.status().as_u16();
+	if status >= 500 || status == 429 {
+		return Err(format!("GitHub could not renew the session (HTTP {status}). Retry later."));
+	}
+	let auth: Authorization = response.json().await.map_err(|_| "Invalid GitHub renewal response.")?;
+	if auth.error.as_deref() == Some("bad_refresh_token") { return Err(REAUTHORIZE.into()); }
+	if !(200..300).contains(&status) || auth.error.is_some() {
+		return Err(format!("GitHub declined session renewal (HTTP {status})."));
+	}
+	let renewed: Session = auth.session(session.login, time)?;
+	if renewed.refresh.is_none() { return Err(REAUTHORIZE.into()); }
+	store(&renewed)?;
+	Ok(Some(renewed.access))
 }
 
-pub fn sign_out() -> Result<(), String> {
+pub async fn verify_session(proxy: &str, value: &str) -> Result<(), String> {
+	let response: Response = client(proxy)?.get("https://api.github.com/user").bearer_auth(value)
+		.send().await.map_err(|_| "Cannot verify GitHub sign-in. Check your proxy.")?;
+	if saved()?.map(|session| session.access).as_deref() != Some(value) {
+		return Err("GitHub account changed. Refresh and try again.".into());
+	}
+	if response.status().as_u16() == 401 {
+		return Err(REAUTHORIZE.into());
+	}
+	if !response.status().is_success() {
+		return Err(format!("Cannot verify GitHub sign-in (HTTP {}).", response.status()));
+	}
+	Ok(())
+}
+
+pub async fn sign_out() -> Result<(), String> {
+	let _guard: AsyncMutexGuard<'_, ()> = SESSION.lock().await;
 	match entry()?.delete_password() {
 		Ok(()) | Err(Error::NoEntry) => Ok(()),
 		Err(_) => Err(STORAGE_ERROR.into()),
@@ -66,7 +134,22 @@ enum DeviceResponse {
 #[derive(Deserialize)]
 struct Authorization {
 	access_token: Option<String>,
+	refresh_token: Option<String>,
+	expires_in: Option<u64>,
+	refresh_token_expires_in: Option<u64>,
 	error: Option<String>,
+}
+
+impl Authorization {
+	fn session(self, login: String, time: u64) -> Result<Session, String> {
+		let access: String = self.access_token.filter(|s| !s.is_empty()).ok_or("Missing GitHub access token.")?;
+		Ok(Session {
+			login, access,
+			refresh: self.refresh_token.filter(|s| !s.is_empty()),
+			expires: self.expires_in.map(|seconds| time.saturating_add(seconds)),
+			refresh_expires: self.refresh_token_expires_in.map(|seconds| time.saturating_add(seconds)),
+		})
+	}
 }
 
 #[derive(Deserialize)]
@@ -74,12 +157,13 @@ struct Account {
 	login: String,
 }
 
-async fn device_flow(client: &Client, id: &str, display: &impl Fn(String)) -> Result<String, String> {
+async fn device_flow(client: &Client, display: &impl Fn(String)) -> Result<Session, String> {
+	let id: &str = CLIENT_ID;
 	if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
 		return Err("Enter the public Client ID of your OAuth app.".into());
 	}
 	let response: Response = client.post("https://github.com/login/device/code")
-		.header("Accept", "application/json").form(&[("client_id", id), ("scope", "repo")])
+		.header("Accept", "application/json").form(&[("client_id", id), ("scope", "repo offline_access")])
 		.send().await.map_err(|_| NETWORK_ERROR)?;
 	let status: u16 = response.status().as_u16();
 	let device: Device = match response.json::<DeviceResponse>().await {
@@ -102,8 +186,8 @@ async fn device_flow(client: &Client, id: &str, display: &impl Fn(String)) -> Re
 					("grant_type", "urn:ietf:params:oauth:grant-type:device_code")])
 				.send().await.map_err(|_| NETWORK_ERROR)?;
 			let auth: Authorization = response.json().await.map_err(|_| "Invalid GitHub response.")?;
-			if let Some(token) = auth.access_token {
-				return Ok(token);
+			if auth.access_token.is_some() {
+				return auth.session(String::new(), now());
 			}
 			match auth.error.as_deref() {
 				Some("authorization_pending") => (),
@@ -200,7 +284,7 @@ impl Login {
 		}
 	}
 
-	pub async fn start(&self, proxy: &str, method: &str, id: &str, display: impl Fn(String)) -> Result<String, String> {
+	pub async fn start(&self, proxy: &str, method: &str, display: impl Fn(String)) -> Result<String, String> {
 		let (sender, receiver): (Sender<()>, Receiver<()>) = oneshot::channel();
 		{
 			let mut pending: MutexGuard<'_, Option<Sender<()>>> = self.cancel.lock().map_err(|_| "Login unavailable.")?;
@@ -210,7 +294,7 @@ impl Login {
 		let result: Result<String, String> = tokio::select! {
 			biased;
 			_ = receiver => return Err("Login cancelled.".into()),
-			result = timeout(Duration::from_secs(960), authorize(proxy, method, id, display)) =>
+			result = timeout(Duration::from_secs(960), authorize(proxy, method, display)) =>
 				result.unwrap_or_else(|_| Err("Sign-in timed out.".into())),
 		};
 		self.cancel.lock().map_err(|_| "Login unavailable.")?.take();
@@ -218,19 +302,24 @@ impl Login {
 	}
 }
 
-async fn authorize(proxy: &str, method: &str, id: &str, display: impl Fn(String)) -> Result<String, String> {
+async fn authorize(proxy: &str, method: &str, display: impl Fn(String)) -> Result<String, String> {
 	let client: Client = client(proxy)?;
-	let token: String = match method {
-		"oauth" => device_flow(&client, id, &display).await?,
-		"browser" | "existing" => cli_flow(proxy, method == "browser", &display).await?,
+	let mut session: Session = match method {
+		"oauth" => device_flow(&client, &display).await?,
+		"browser" | "existing" => Session {
+			login: String::new(), access: cli_flow(proxy, method == "browser", &display).await?,
+			refresh: None, expires: None, refresh_expires: None,
+		},
 		_ => return Err("Unknown sign-in method.".into()),
 	};
-	let response: Response = client.get("https://api.github.com/user").bearer_auth(&token)
+	let response: Response = client.get("https://api.github.com/user").bearer_auth(&session.access)
 		.send().await.map_err(|_| NETWORK_ERROR)?;
 	if !response.status().is_success() {
 		return Err("GitHub could not verify the account. Please sign in again.".into());
 	}
 	let user: Account = response.json().await.map_err(|_| "Invalid GitHub account.")?;
-	entry()?.set_password(&format!("{}\n{token}", user.login)).map_err(|_| STORAGE_ERROR)?;
+	session.login = user.login.clone();
+	let _guard: AsyncMutexGuard<'_, ()> = SESSION.lock().await;
+	store(&session)?;
 	Ok(user.login)
 }

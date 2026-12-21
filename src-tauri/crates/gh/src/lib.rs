@@ -15,7 +15,7 @@ struct PullHead {
 
 pub async fn pulls(repository: &str, proxy: &str) -> Result<Vec<PullRequest>, String> {
 	let client: Client = auth::client(proxy)?;
-	let token: Option<String> = auth::token()?;
+	let token: Option<String> = auth::token(proxy).await?;
 	let mut result: Vec<PullRequest> = Vec::new();
 	for page in 1.. {
 		let mut request: RequestBuilder = client.get(format!("https://api.github.com/repos/{repository}/pulls?state=open&per_page=100&page={page}"));
@@ -23,14 +23,8 @@ pub async fn pulls(repository: &str, proxy: &str) -> Result<Vec<PullRequest>, St
 		let response: Response = request.send().await.map_err(|_| "Cannot load pull requests. Check your connection and proxy.")?;
 		if response.status().as_u16() == 401 {
 			if let Some(value) = &token {
-				let account: Response = client.get("https://api.github.com/user").bearer_auth(value)
-					.send().await.map_err(|_| "GitHub returned 401. Cannot verify the account. Check your proxy.")?;
-				if account.status().is_success() {
-					return Err("GitHub verified your account but rejected this repository request (401). Check repository access.".into());
-				}
-				if account.status().as_u16() == 401 && auth::token()? == token {
-					return Err("github_reauthentication_required".into());
-				}
+				auth::verify_session(proxy, value).await?;
+				return Err("GitHub verified your account but rejected this repository request (401). Check repository access.".into());
 			}
 			return Err("GitHub returned 401. Check your sign-in and proxy.".into());
 		}
