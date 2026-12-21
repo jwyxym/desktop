@@ -139,7 +139,7 @@ pub fn discard_changes(
 			if kind == "mixed" || (exists && tracked.contains(&name) && !indexed.contains(&name)) {
 				return Err("Separate staged and unstaged changes before discarding a line.".into());
 			}
-			let diff: String = preview(root, Some(name.clone()), None)?;
+			let diff: String = preview(root, &name)?;
 			if &diff != expected { return Err("The diff changed. Review the refreshed preview.".into()); }
 			let patch: String = line_patch(&name, &diff, *index, exists)?;
 			let status: ExitStatus = git(root).args(["diff", "--quiet", "--no-ext-diff", "--", &name])

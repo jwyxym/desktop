@@ -21,6 +21,8 @@ import { OperationDialog } from "./branches/operation-dialog";
 import { DeleteBranch } from "./branches/delete-branch";
 import { StashAndSwitchBranch, type Destination, type Strategy } from "./branches/stash-and-switch-branch-dialog";
 import { MissingRepository } from "./missing-repository";
+import { Diff, DiffFind, type DiscardLine } from "./diff";
+import { CommitDetails } from "./history/commit-details";
 import { CommitList, type Commit, type HistoryMetadata } from "./history/commit-list";
 import { UndoCommit, UndoDialog } from "./history/undo-commit";
 import { DiscardDialog, type DiscardRequest } from "./changes/discard-changes";
@@ -51,59 +53,6 @@ interface Props extends RepositoryActions {
 
 const basename = (path : string) : string => path.split(/[\\/]/).pop() || path;
 const canCommit = (kind : string) : boolean => kind !== "mixed" && kind !== "conflict";
-
-type DiscardLine = (index : number) => void;
-const DiffFind = ({ text, close } : { text : string; close : () => void }) : React.JSX.Element => {
-	const [query, setQuery] = useState<string>("");
-	const [index, setIndex] = useState<number>(0);
-	const [count, setCount] = useState<number>(0);
-	useEffect(() : (() => void) => {
-		const rows : HTMLElement[] = query ? Array.from(document.querySelectorAll<HTMLElement>(".diff-lines > div"))
-			.filter((row : HTMLElement) : boolean => (row.lastChild?.textContent ?? "").toLowerCase().includes(query.toLowerCase())) : [];
-		setCount(rows.length);
-		const row : HTMLElement | undefined = rows[index % rows.length];
-		row?.classList.add("found-line");
-		row?.scrollIntoView({ block : "center" });
-		return () : void => row?.classList.remove("found-line");
-	}, [text, query, index]);
-	const step = (by : number) : void => { if (count) setIndex((index + by + count) % count); };
-	return <div className="diff-find">
-		<input type="search" placeholder="Find in diff" value={query} autoFocus
-			onChange={(event : React.ChangeEvent<HTMLInputElement>) : void => { setQuery(event.target.value); setIndex(0); }}
-			onKeyDown={(event : React.KeyboardEvent) : void => { if (event.key === "Enter") step(event.shiftKey ? -1 : 1); }} />
-		<span>{count ? index % count + 1 : 0} / {count}</span>
-		<Button onClick={() : void => step(-1)}>Previous</Button><Button onClick={() : void => step(1)}>Next</Button>
-		<Button onClick={close}>Close</Button>
-	</div>;
-};
-const Diff = React.memo(({ text, onDiscard } : { text : string; onDiscard ?: DiscardLine }) : React.JSX.Element => {
-	let left : number = 0;
-	let right : number = 0;
-	let inHunk : boolean = false;
-	const lines : string[] = text.split("\n");
-	return <div className="diff-lines selectable-text">
-		{lines.slice(0, 5000).map((line : string, i : number) : React.JSX.Element | null => {
-			const match : RegExpMatchArray | null = line.match(/^@@ -(\d+).*? \+(\d+)/);
-			if (line.startsWith("diff --git ")) inHunk = false;
-			if (match) {
-				left = Number(match[1]);
-				right = Number(match[2]);
-				inHunk = true;
-			}
-			if (!inHunk && /^(index |--- |\+\+\+ )/.test(line)) return null;
-			const code : boolean = inHunk && /^[ +\-]/.test(line);
-			const added : boolean = code && line[0] === "+";
-			const removed : boolean = code && line[0] === "-";
-			return <div key={i} className={match ? "hunk" : added ? "added" : removed ? "deleted" : ""}
-				onContextMenu={onDiscard && (added || removed) ? (event : React.MouseEvent) : void => showMenu(event, [
-					{ label : "Discard line…", run : () : void => onDiscard(i) },
-				]) : undefined}>
-				<span>{code && !added ? left++ : ""}</span><span>{code && !removed ? right++ : ""}</span>{line}
-			</div>;
-		})}
-		{lines.length > 5000 && <p>Preview limited to 5,000 lines.</p>}
-	</div>;
-});
 
 export const Repository = (props : Props) : React.JSX.Element => {
 	const { path } = props;
@@ -231,16 +180,16 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const file : string | null = changes ? (visible.includes(chosen) ? chosen : visible[0] ?? null) : null;
 	const commit : Commit | undefined = changes ? undefined : data?.history.find(([id] : Commit) : boolean => id === chosen) ?? data?.history[0];
 	const revision : string | null = commit?.[0] ?? null;
-	useEffect(() : void => setDiff(""), [path, file, revision]);
+	useEffect(() : void => setDiff(""), [path, file]);
 	useEffect(() : (() => void) => {
 		let active : boolean = true;
-		if (file || revision) {
-			invoke<string>("repository_diff", { path, file, revision }).then((result : string) : void => {
+		if (file) {
+			invoke<string>("repository_diff", { path, file }).then((result : string) : void => {
 				if (active) setDiff(result || "No net difference from HEAD.");
 			}).catch((reason : unknown) : void => { if (active) setDiff(String(reason)); });
 		}
 		return () : void => { active = false; };
-	}, [path, file, revision, data]);
+	}, [path, file, data]);
 	const performDiscard = React.useCallback(async (request : DiscardRequest) : Promise<void> => {
 		if (disabled) return;
 		const { branch, head, files, line, all } = request;
@@ -650,15 +599,16 @@ export const Repository = (props : Props) : React.JSX.Element => {
 						refresh();
 					}} />}
 			</aside>
-			<section className="workspace-preview">
+			{commit ? <CommitDetails key={commit[0]} path={path} commit={commit} finding={finding}
+				closeFind={() : void => setFinding(false)} /> : <section className="workspace-preview">
 				{finding && <DiffFind text={diff} close={() : void => setFinding(false)} />}
-				{file || revision ? <>
-					<header className="selectable-text">{file ?? commit?.[1]}</header>
-					<Diff key={file ?? revision} text={diff || "Loading diff…"}
+				{file ? <>
+					<header className="selectable-text">{file}</header>
+					<Diff key={file} text={diff || "Loading diff…"}
 						onDiscard={file && data && !disabled && canCommit(data.files[file]) ? discardLine : undefined} />
 				</> : <h2>{loading ? "Loading repository…" : !data ? "Repository unavailable" : !changes ? "No commits yet" :
 					files.length ? "No matching files" : "No local changes"}</h2>}
-			</section>
+			</section>}
 		</div>}
 	</main>;
 };

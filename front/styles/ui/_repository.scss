@@ -220,25 +220,67 @@
 		}
 		h2 { margin: auto; font-weight: var(--font-weight-light); }
 	}
-	.diff-lines {
-		overflow: auto;
+	.commit-summary {
+		background: var(--box-alt-background-color);
+		border-bottom: var(--base-border);
+		padding: var(--spacing-half) var(--spacing);
+		> strong { display: block; font-size: 14px; @include ellipsis; }
+		> div { display: flex; align-items: center; gap: var(--spacing-half); margin-top: var(--spacing-half); }
+		span { @include ellipsis; }
+		.octicon { flex: none; margin-left: var(--spacing-half); }
+		b { font-weight: normal; }
+		.insertions { color: var(--color-new); margin-left: auto; }
+		.removals { color: var(--color-deleted); }
+	}
+	.commit-panes {
+		display: flex;
 		flex: 1;
-		white-space: pre;
+		min-height: 0;
+		.commit-file-column {
+			display: flex;
+			flex-direction: column;
+			flex: 0 0 min(40%, clamp(180px, 26%, 320px));
+			min-width: 0;
+			border-right: var(--base-border);
+			header { text-align: center; }
+		}
+		.committed-files button {
+			display: flex;
+			align-items: center;
+			gap: var(--spacing);
+			padding: 0 var(--spacing);
+			height: var(--tab-bar-height);
+			border-bottom: var(--base-border);
+			span { min-width: 0; direction: rtl; }
+			strong { color: var(--text-secondary-color); }
+			&:focus-visible { outline: 2px solid var(--button-background); outline-offset: -2px; }
+		}
+	}
+	.diff-lines {
+		overflow-y: auto;
+		overflow-x: hidden;
+		scrollbar-width: none;
+		flex: 1;
 		tab-size: 4;
 		font: 12px/20px var(--font-family-monospace);
 		color: var(--diff-text-color);
+		&::-webkit-scrollbar { display: none; }
 		> div {
 			user-select: text;
-			width: max-content;
-			min-width: 100%;
+			display: grid;
+			grid-template-columns: 48px 48px minmax(0, 1fr);
+			min-height: 20px;
 			span {
-				display: inline-block;
-				width: 48px;
 				text-align: right;
 				padding-right: 8px;
 				color: var(--diff-line-number-color);
 				background: var(--diff-gutter-background-color);
-				&:last-child { margin-right: 12px; }
+			}
+			code {
+				font: inherit;
+				padding-inline: 12px 8px;
+				white-space: break-spaces;
+				overflow-wrap: anywhere;
 			}
 		}
 		.added { background: var(--diff-add-background-color); span { background: var(--diff-add-gutter-background-color); } }

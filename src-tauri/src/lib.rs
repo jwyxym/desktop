@@ -57,6 +57,8 @@ pub fn run() {
 			desktop_api::commands::watch_repository,
 			desktop_api::commands::unwatch_repository,
 			desktop_api::commands::repository_diff,
+			desktop_api::commands::list_commit_files,
+			desktop_api::commands::commit_file_diff,
 			desktop_api::commands::commit_files,
 			desktop_api::commands::discard_changes,
 			desktop_api::commands::choose_existing_repository,

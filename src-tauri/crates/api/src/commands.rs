@@ -366,8 +366,18 @@ pub async fn select_repository(path: String, replacement: Option<PathBuf>) -> Re
 }
 
 #[tauri::command]
-pub async fn repository_diff(path: PathBuf, file: Option<String>, revision: Option<String>) -> Result<String, String> {
-	in_repository(path, move |root| workspace::preview(&root, file, revision)).await
+pub async fn list_commit_files(path: PathBuf, revision: String) -> Result<workspace::commit_files::CommitFiles, String> {
+	in_repository(path, move |root| workspace::commit_files::list(&root, &revision)).await
+}
+
+#[tauri::command]
+pub async fn commit_file_diff(path: PathBuf, revision: String, file: String, previous: Option<String>) -> Result<String, String> {
+	in_repository(path, move |root| workspace::commit_files::preview(&root, &revision, &file, previous.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn repository_diff(path: PathBuf, file: String) -> Result<String, String> {
+	in_repository(path, move |root| workspace::preview(&root, &file)).await
 }
 
 #[tauri::command]

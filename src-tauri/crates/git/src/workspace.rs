@@ -70,6 +70,7 @@ pub mod delete_branch;
 mod branches;
 pub use branches::{BranchInfo, SwitchRequest, branch_info, restore_stash, stash_all_changes, switch_branch};
 mod history;
+pub mod commit_files;
 mod discard;
 pub use discard::discard_changes;
 pub mod tags;
@@ -195,30 +196,22 @@ fn git_command(root: &Path) -> Command {
 	command
 }
 
-pub fn preview(root: &Path, file: Option<String>, revision: Option<String>) -> Result<String, String> {
+pub fn preview(root: &Path, name: &str) -> Result<String, String> {
 	let mut command: Command = git(root);
-	if let Some(id) = revision {
-		if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-			return Err("Invalid commit ID".into());
-		}
-		command.args(["show", "--no-ext-diff", "--no-textconv", "--format=medium", &id, "--"]);
+	let path: &Path = Path::new(name);
+	if name.is_empty() || path.components().any(|c| !matches!(c, Component::Normal(_))) {
+		return Err("Invalid file path".into());
+	}
+	let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
+	let tracked: bool = git(root).args(["ls-files", "--error-unmatch", "--", name])
+		.output().map_err(|error| error.to_string())?.status.success();
+	command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]);
+	if !tracked && root.join(path).is_file() {
+		command.args(["--no-index", "--", "/dev/null", name]);
+	} else if repo.head().map_err(|error| error.to_string())?.id().is_some() {
+		command.args(["HEAD", "--", name]);
 	} else {
-		let name: String = file.ok_or("Select a file")?;
-		let path: &Path = Path::new(&name);
-		if name.is_empty() || path.components().any(|c| !matches!(c, Component::Normal(_))) {
-			return Err("Invalid file path".into());
-		}
-		let repo: Repository = gix::open(root).map_err(|error| error.to_string())?;
-		let tracked: bool = git(root).args(["ls-files", "--error-unmatch", "--", &name])
-			.output().map_err(|error| error.to_string())?.status.success();
-		command.args(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= "]);
-		if !tracked && root.join(path).is_file() {
-			command.args(["--no-index", "--", "/dev/null", &name]);
-		} else if repo.head().map_err(|error| error.to_string())?.id().is_some() {
-			command.args(["HEAD", "--", &name]);
-		} else {
-			command.args(["--cached", "--", &name]);
-		}
+		command.args(["--cached", "--", name]);
 	}
 	read_preview(&mut command)
 }
