@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { UiView } from '../ui-view';
 import { Button } from '../lib/button';
-import { Octicon, OcticonSymbol, repoClone, fileDirectory, lightBulb } from '../octicons';
+import { Octicon, OcticonSymbol, repoClone, fileDirectory, repo, lightBulb } from '../octicons';
 import { repositoryMenu } from '../repositories-list/repositories-list';
 import WelcomeLeftTopImageUri from '../../../static/common/welcome-illustration-left-top.svg';
 import WelcomeLeftBottomImageUri from '../../../static/common/welcome-illustration-left-bottom.svg';
@@ -10,6 +10,7 @@ export interface RepositoryActions {
 	onRemove : (path : string) => void;
 	onOpen : (path : string) => void;
 	onAdd : () => void;
+	onCreate : () => void;
 	repositories : string[];
 	onClone : () => void;
 	onSecret : (path : string, target : string) => void;
@@ -25,7 +26,7 @@ export class NoRepositoriesView extends React.Component<RepositoryActions> {
 				<section aria-label="Let's get started!">
 					<header>
 						<h1>Let's get started!</h1>
-						<p>Add a local repository or clone one to start collaborating</p>
+						<p>Create a repository, add a local one, or clone one to start collaborating</p>
 					</header>
 
 					<div className="content">
@@ -33,6 +34,7 @@ export class NoRepositoriesView extends React.Component<RepositoryActions> {
 							<div className="button-group">
 								{this.renderButtonGroupButton(repoClone, 'Clone a repository from the Internet...', this.props.onClone)}
 								{this.renderButtonGroupButton(fileDirectory, 'Add an existing repository from your local drive…', this.props.onAdd)}
+								{this.renderButtonGroupButton(repo, 'Create a new repository on your local drive…', this.props.onCreate)}
 							</div>
 							{this.props.repositories.length > 0 && <section className="saved-repositories">
 								<strong>Local repositories</strong>

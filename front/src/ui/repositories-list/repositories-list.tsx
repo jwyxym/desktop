@@ -50,6 +50,7 @@ export const RepositoriesList = (props : Props) : React.JSX.Element => {
 		add(target.split("/")[0] || "Local", path);
 	}
 	const showAdd = (event : React.MouseEvent) : void => showMenu(event, [
+		{ label : "New repository…", run : () : void => { props.onClose(); props.onCreate(); } },
 		{ label : "Clone repository…", run : () : void => { props.onClose(); props.onClone(); } },
 		{ label : "Add local repository…", run : () : void => { props.onClose(); props.onAdd(); } },
 	]);

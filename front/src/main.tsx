@@ -13,10 +13,11 @@ import { OkCancelButtonGroup } from "./ui/dialog/ok-cancel-button-group";
 import { RepositorySecrets } from "./ui/repository-secrets";
 import { ActionMenu } from "./ui/lib/action-menu";
 import { TitleBar } from "./ui/window/title-bar";
+import { OperationDialog } from "./ui/branches/operation-dialog";
 import { ConfirmationContext, defaults, type Confirmations } from "./ui/window/settings";
 import "../styles/desktop.scss";
 
-type Action = "clone" | { path : string; target : string };
+type Action = "clone" | "init" | { path : string; target : string };
 interface CloneProgress {
 	stage : string;
 	current : number;
@@ -192,13 +193,14 @@ const App = () : React.JSX.Element => {
 		onRemove : (path : string) : void => { setRemoveError(""); if (confirmations.remove) setRemoval(path); else void remove(path); },
 		onClone : () : void => setAction("clone"),
 		onAdd : () : void => setAction("add"),
+		onCreate : () : void => setAction("init"),
 		onSecret : (path : string, target : string) : void => setAction({ path, target }),
 		onRefresh : () : void => setGeneration((current : number) : number => current + 1),
 		onOpen : (path : string) : void => { selectSaved(path).catch((error : unknown) : void => setMessage(String(error))); },
 		message, repositories, targets
 	};
 	return <ConfirmationContext.Provider value={confirmations}>
-		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount} onCreated={select}
+		<TitleBar {...actions} selected={selected} account={account} onAccount={setAccount}
 			confirmations={confirmations} onConfirmations={setConfirmations} />
 		<ActionMenu />
 		{loading ? <p role="status">Loading repositories…</p> : selected ? <Repository key={selected} path={selected} {...actions}
@@ -206,6 +208,8 @@ const App = () : React.JSX.Element => {
 			: <NoRepositoriesView {...actions} />}
 		{action === "add" ? <AddExistingRepository onDismissed={() : void => setAction(null)} onAdded={select} />
 			: action === "clone" ? <CloneDialog close={close} open={open} />
+			: action === "init" ? <OperationDialog action="init" path="" onClose={() : void => setAction(null)}
+				onOpen={async (root : string) : Promise<void> => { await select(root); setAction(null); }} />
 			: action && <RepositorySecrets {...action} account={account} close={() : void => close("")} />}
 		{removal && <DialogStackContext.Provider value={{ isTopMost : true }}>
 			<Dialog id="confirm-remove-repository" title="Remove repository" type="warning"

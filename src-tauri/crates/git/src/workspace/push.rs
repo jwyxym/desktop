@@ -74,12 +74,16 @@ fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
 		"Git needs credentials and cannot prompt in the background. Sign in or check the remote credentials."
 	} else if has(&["repository not found", "error: 404"]) {
 		"Repository not found or inaccessible. Check the push URL and account access."
+	} else if has(&["workflow"]) && has(&["scope", "permission"]) {
+		"GitHub requires workflow permission to push Actions workflow changes. Sign in again and authorize workflow access."
 	} else if has(&["support for password", "write access", "403", "permission denied", "access denied"]) {
 		"Remote access denied. Check account permissions or the SSH key."
-	} else if has(&["protected branch", "repository rule", "gh006", "gh013", "remote rejected"]) {
+	} else if has(&["protected branch", "repository rule", "gh006", "gh013"]) {
 		"Push rejected by the server. Check branch protection and repository rules."
 	} else if has(&["non-fast-forward", "fetch first", "stale info"]) {
 		"Remote history changed. Fetch and review the branch before pushing."
+	} else if has(&["remote rejected", "hook declined"]) {
+		"The server rejected this push. Check workflow permissions, repository rules or server hooks."
 	} else if has(&["schannel", "ssl", "tls", "certificate"]) {
 		"Secure connection failed. Check TLS and proxy settings."
 	} else if has(&["http/2", "http2", "curl 92"]) {

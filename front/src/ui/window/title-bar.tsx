@@ -3,7 +3,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { ProxySettings } from "./proxy-settings";
 import { ShortcutHelp, useShortcuts } from "./shortcuts";
-import { OperationDialog } from "../branches/operation-dialog";
 import { Settings, type Confirmations } from "./settings";
 import { WindowControls } from "./window-controls";
 import { Octicon, markGithub } from "../octicons";
@@ -16,7 +15,6 @@ import { repositoryMenu } from "../repositories-list/repositories-list";
 import type { RepositoryActions } from "../no-repositories/no-repositories-view";
 
 interface Props extends RepositoryActions {
-	onCreated : (root : string) => void;
 	confirmations : Confirmations;
 	onConfirmations : (values : Confirmations) => void;
 	selected : string | null;
@@ -29,7 +27,6 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 	const [proxyOpen, setProxyOpen] = useState<boolean>(false);
 	const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 	const [help, setHelp] = useState<boolean>(false);
-	const [init, setInit] = useState<boolean>(false);
 	const [dialog, setDialog] = useState<boolean>(false);
 	const [rejected, setRejected] = useState<boolean>(false);
 	const [busy, setBusy] = useState<boolean>(false);
@@ -78,7 +75,7 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 	const command = (detail : string) : void => { window.dispatchEvent(new CustomEvent("workspace-command", { detail })); };
 	useShortcuts((action : string) : void => {
 		if (action === "settings") setSettingsOpen(true);
-		else if (action === "init") setInit(true);
+		else if (action === "init") props.onCreate();
 		else if (action === "add") props.onAdd();
 		else if (action === "clone") props.onClone();
 		else if (selected) command(action);
@@ -87,7 +84,7 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 		<header id="desktop-app-title-bar">
 			<Octicon className="app-icon" symbol={markGithub} />
 			<button onClick={(event : React.MouseEvent) : void => showMenu(event, [
-				{ label : "New repository…", run : () : void => setInit(true) },
+				{ label : "New repository…", run : props.onCreate },
 				{ label : "Clone repository...", run : props.onClone },
 				{ label : "Add local repository...", run : props.onAdd },
 				{ label : "Settings...", separator : true, run : () : void => setSettingsOpen(true) },
@@ -113,8 +110,6 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 			<WindowControls />
 		</header>
 		{help && <ShortcutHelp close={() : void => setHelp(false)} />}
-		{init && <OperationDialog action="init" path="" onClose={() : void => setInit(false)}
-			onOpen={async (root : string) : Promise<void> => { props.onCreated(root); setInit(false); }} />}
 		{settingsOpen && <Settings confirmations={props.confirmations} onSave={props.onConfirmations}
 			close={() : void => setSettingsOpen(false)} />}
 		{proxyOpen ? <ProxySettings close={() : void => setProxyOpen(false)} /> : dialog && <DialogStackContext.Provider value={{ isTopMost : true }}>
@@ -131,7 +126,7 @@ export const TitleBar = (props : Props) : React.JSX.Element => {
 							<Button onClick={() : Promise<void> => invoke<void>("github_page", { page : "device" }).catch(fail)}>Open GitHub</Button>
 						</> : <p role="status">Connecting to GitHub...</p> : <>
 							{rejected && <p role="alert">GitHub rejected the saved credentials or the session expired. Sign in again to reconnect.</p>}
-							<p>Authorize repository access for HTTPS cloning and Actions secrets. Desktop Rust stores your token in Windows Credential Manager.</p>
+							<p>Authorize repository and workflow access for HTTPS cloning, pushing Actions workflow changes and managing Actions secrets. Desktop Rust stores your token in Windows Credential Manager.</p>
 							<Button onClick={() : Promise<void> => login("oauth")}>Sign in with GitHub</Button>
 							<details><summary>Use GitHub CLI instead</summary>
 								<Button onClick={() : Promise<void> => login("existing")}>Connect existing gh account</Button>

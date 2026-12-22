@@ -163,7 +163,7 @@ async fn device_flow(client: &Client, display: &impl Fn(String)) -> Result<Sessi
 		return Err("Enter the public Client ID of your OAuth app.".into());
 	}
 	let response: Response = client.post("https://github.com/login/device/code")
-		.header("Accept", "application/json").form(&[("client_id", id), ("scope", "repo offline_access")])
+		.header("Accept", "application/json").form(&[("client_id", id), ("scope", "repo workflow offline_access")])
 		.send().await.map_err(|_| NETWORK_ERROR)?;
 	let status: u16 = response.status().as_u16();
 	let device: Device = match response.json::<DeviceResponse>().await {
@@ -248,7 +248,7 @@ fn cli(proxy: &str) -> Command {
 async fn cli_flow(proxy: &str, browser: bool, display: &impl Fn(String)) -> Result<String, String> {
 	let missing: &str = "GitHub CLI was not found. Install gh or use a personal OAuth app.";
 	if browser {
-		let mut child: Child = cli(proxy).args(["auth", "login", "--hostname", "github.com", "--web", "--scopes", "repo"])
+		let mut child: Child = cli(proxy).args(["auth", "login", "--hostname", "github.com", "--web", "--scopes", "repo,workflow"])
 			.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|_| missing)?;
 		let mut lines: Lines<BufReader<ChildStderr>> = BufReader::new(child.stderr.take().ok_or(missing)?).lines();
 		while let Some(line) = lines.next_line().await.map_err(|_| "Cannot read GitHub CLI sign-in status.")? {
