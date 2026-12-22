@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::{Command, Output}};
+use std::{fs, path::Path, process::Command};
 
 use gix::Repository;
 use serde::Deserialize;
@@ -70,14 +70,39 @@ pub fn execute(
 	match action {
 		Operation::Fetch | Operation::Pull => {
 			let tracking: String = run(git(root).args(["for-each-ref", "--format=%(upstream:remotename)", &format!("refs/heads/{branch}")]))?;
-			let remote: &str = if tracking.is_empty() { "origin" } else { &tracking };
-			if !matches!(remote, "origin" | "upstream") { return Err("Select a branch tracking origin or upstream.".into()); }
-			let url: String = run(git(root).args(["remote", "get-url", remote])).map_err(|_| "No fetch remote configured.")?;
-			let credentials: Option<String> = if crate::github_https(&url) { token()? } else { None };
-			let mut fetch: Command = TagSource::github_fetch(root, &proxy()?, credentials);
-			let result: Output = fetch.args(["fetch", "--no-recurse-submodules", "--", remote]).output().map_err(|error| error.to_string())?;
-			if !result.status.success() { return Err("Fetch failed. Check your network and remote access.".into()); }
-			if matches!(action, Operation::Fetch) { return Ok(format!("Fetched {remote}.")); }
+			let configured: String = run(git(root).args(["remote"]))?;
+			let available: Vec<&str> = configured.lines().collect();
+			let default: &str = if available.contains(&"origin") { "origin" } else {
+				available.first().copied().ok_or("No fetch remote configured.")?
+			};
+			let mut remotes: Vec<&str> = Vec::new();
+			if matches!(action, Operation::Fetch) {
+				// Match Desktop's order: current, default, then fork upstream.
+				for name in [tracking.as_str(), default, "upstream"] {
+					if available.contains(&name) && !remotes.contains(&name) { remotes.push(name); }
+				}
+			} else {
+				if !available.contains(&tracking.as_str()) {
+					return Err("The branch has no upstream. Publish or set its tracking branch first.".into());
+				}
+				remotes.push(&tracking);
+			}
+			let proxy: String = proxy()?;
+			let mut locations: Vec<(&str, String)> = Vec::new();
+			for remote in &remotes {
+				let url: String = run(git(root).args(["remote", "get-url", remote])).map_err(|_| format!("Cannot read fetch URL for {remote}."))?;
+				locations.push((remote, url));
+			}
+			let credentials: Option<String> = if locations.iter().any(|(_, url)| crate::github_https(url)) { token()? } else { None };
+			for (remote, url) in &locations {
+				let github: bool = crate::github_https(url);
+				let mut fetch: Command = TagSource::github_fetch(root, &proxy, if github { credentials.clone() } else { None });
+				super::push::checked("fetch", fetch.args(["fetch", "--prune", "--recurse-submodules=on-demand", "--", remote]))
+					.map_err(|error| format!("Fetching {remote} failed. {}", if error == super::push::GITHUB_AUTH_FAILED {
+						"Git authentication failed. Check GitHub sign-in.".to_owned()
+					} else { error }))?;
+			}
+			if matches!(action, Operation::Fetch) { return Ok(format!("Fetched {}.", remotes.join(", "))); }
 			if tracking.is_empty() { return Err("The branch has no upstream. Publish or set its tracking branch first.".into()); }
 			if run(git(root).args(["symbolic-ref", "--short", "HEAD"]))? != branch || Some(run(git(root).args(["rev-parse", "HEAD"]))?) != head {
 				return Err("Checkout changed during fetch. Pull stopped.".into());

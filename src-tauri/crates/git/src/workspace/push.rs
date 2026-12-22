@@ -57,7 +57,7 @@ pub const GITHUB_AUTH_FAILED: &str = "github_git_auth_failed";
 
 // Git stderr may include URLs, credentials and server-supplied text. Only return
 // fixed descriptions, the operation name and the process exit status to the UI.
-fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
+pub(super) fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
 	let output: Output = command.env("LC_ALL", "C").output()
 		.map_err(|error| format!("git {step} could not start: {error}"))?;
 	if output.status.success() { return Ok(output); }
