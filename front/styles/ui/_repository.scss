@@ -206,6 +206,26 @@
 		> :hover { background: var(--box-hover-background-color); }
 		.current { background: var(--box-selected-background-color); }
 	}
+	.changes-files {
+		user-select: none;
+		> .current {
+			--text-color: var(--box-selected-text-color);
+			--text-secondary-color: var(--box-selected-text-color);
+			color: var(--text-color);
+			background: var(--box-selected-background-color);
+		}
+		&:focus-within > .current, &.multi-selected > .current {
+			--text-color: var(--box-selected-active-text-color);
+			--text-secondary-color: var(--box-selected-active-text-color);
+			color: var(--text-color);
+			background: var(--box-selected-active-background-color);
+			.octicon { color: inherit; }
+		}
+		@media (forced-colors: active) {
+			> .current { outline: 1px solid CanvasText; outline-offset: -2px; }
+			&:focus-within > .current, &.multi-selected > .current { outline: 2px solid Highlight; }
+		}
+	}
 	.workspace-preview {
 		flex: 1;
 		min-width: 0;

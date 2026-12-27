@@ -257,7 +257,6 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				{ label : targets.length > 1 ? "Discard selected files… (" + targets.length + ")" : "Discard changes…",
 					disabled : disabled || targets.some((item : string) : boolean => data!.files[item] === "conflict"),
 					run : () : void => batchDiscard(targets) },
-				...discardMenu(),
 				copyAction("Copy relative path", name),
 				copyAction("Copy full path", path + "\\" + name.replaceAll("/", "\\")),
 			]); }}>
@@ -647,10 +646,9 @@ export const Repository = (props : Props) : React.JSX.Element => {
 							onChange={() : void => setExcluded(new Set(selected.length === eligible.length ? eligible : []))} />
 							{files.length} changed {files.length === 1 ? "file" : "files"}
 						</label>
-						<Button disabled={disabled || !files.length} ariaHaspopup="menu"
-							onClick={(event : React.MouseEvent) : void => showMenu(event, discardMenu())}>Discard…</Button>
 					</div>
-					<div className="workspace-list">
+					<div className={"workspace-list changes-files" + (marked.length > 1 ? " multi-selected" : "")}
+						role="group" aria-label="Changed files">
 						{rows}
 					</div>
 					{data?.stash && <div className="branch-stash">

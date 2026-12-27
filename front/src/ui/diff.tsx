@@ -55,7 +55,7 @@ export const Diff = React.memo(({ text, onDiscard } : { text : string; onDiscard
 					{ label : "Discard line…", run : () : void => onDiscard(i) },
 				]) : undefined}>
 				<span>{code && !added ? left++ : ""}</span><span>{code && !removed ? right++ : ""}</span>
-				<code>{line}</code>
+				<code>{match ? line.replace(/^(@@ .*? @@).*$/, "$1") : line}</code>
 			</div>;
 		})}
 		{lines.length > 5000 && <p>Preview limited to 5,000 lines.</p>}
