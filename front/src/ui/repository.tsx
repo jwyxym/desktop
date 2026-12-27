@@ -28,7 +28,7 @@ import { UndoCommit, UndoDialog } from "./history/undo-commit";
 import { DiscardDialog, type DiscardRequest } from "./changes/discard-changes";
 import type { Confirmations } from "./window/settings";
 import { RepositoriesList, openInEditor, repositoryMenu } from "./repositories-list/repositories-list";
-import { copyAction, showMenu } from "./lib/action-menu";
+import { copyAction, showMenu, type MenuAction } from "./lib/action-menu";
 import { useRepositoryWatch } from "./lib/repository-watch";
 
 interface Snapshot {
@@ -80,6 +80,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	const [filter, setFilter] = useState<string>("");
 	const [chosen, setChosen] = useState<string>("");
 	const [excluded, setExcluded] = useState<Set<string>>(new Set());
+	const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
+	const anchor : React.MutableRefObject<string> = React.useRef("");
 	const [summary, setSummary] = useState<string>("");
 	const [description, setDescription] = useState<string>("");
 	const [diff, setDiff] = useState<string>("");
@@ -198,6 +200,8 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		try {
 			await invoke("discard_changes", { path, branch, head, files, line : line ?? null });
 			if (!line) {
+				setHighlighted(new Set());
+				anchor.current = "";
 				setExcluded((previous : Set<string>) : Set<string> => {
 					const next : Set<string> = new Set(previous);
 					for (const name of Object.keys(files)) next.delete(name);
@@ -217,30 +221,67 @@ export const Repository = (props : Props) : React.JSX.Element => {
 		}
 	}, [disabled, path, props.onRefresh, refresh]);
 	const requestDiscard = React.useCallback((request : DiscardRequest) : void => {
-		const scope : keyof Confirmations = request.line ? "line" : request.all ? "all" : "file";
+		const scope : keyof Confirmations = request.line ? "line" : request.all || Object.keys(request.files).length > 1 ? "all" : "file";
 		if (props.confirmations?.[scope] === false) void performDiscard(request);
 		else setDiscard(request);
 	}, [props.confirmations, performDiscard]);
 	const discardLine : DiscardLine = React.useCallback((index : number) : void => {
 		if (data && file) requestDiscard({ branch : data.branch, head : data.head, files : { [file] : data.files[file] }, line : [index, diff] });
 	}, [data, file, diff, requestDiscard]);
-	const rows : React.JSX.Element[] = React.useMemo(() : React.JSX.Element[] => visible.map((name : string) : React.JSX.Element => {
+	const batchDiscard = (names : string[]) : void => {
+		if (!data || disabled || !names.length || names.some((name : string) : boolean => data.files[name] === "conflict")) return;
+		requestDiscard({ branch : data.branch, head : data.head,
+			files : Object.fromEntries(names.map((name : string) : [string, string] => [name, data.files[name]])) });
+	};
+	const checkedFiles : string[] = files.filter((name : string) : boolean => canCommit(data!.files[name]) && !excluded.has(name));
+	const uncheckedFiles : string[] = files.filter((name : string) : boolean => !canCommit(data!.files[name]) || excluded.has(name));
+	const discardMenu = () : MenuAction[] => [
+		{ label : "Discard checked files… (" + checkedFiles.length + ")", disabled : disabled || !checkedFiles.length,
+			run : () : void => batchDiscard(checkedFiles) },
+		{ label : "Discard unchecked files… (" + uncheckedFiles.length + ")",
+			disabled : disabled || !uncheckedFiles.length || uncheckedFiles.some((name : string) : boolean => data!.files[name] === "conflict"),
+			run : () : void => batchDiscard(uncheckedFiles) },
+		{ label : "Discard all changes…", separator : true,
+			disabled : disabled || !files.length || Object.values(data?.files ?? {}).includes("conflict"),
+			run : () : void => requestDiscard({ branch : data!.branch, head : data!.head, files : data!.files, all : true }) },
+	];
+	const marked : string[] = visible.filter((item : string) : boolean => highlighted.has(item));
+	const rows : React.JSX.Element[] = visible.map((name : string) : React.JSX.Element => {
 		const kind : string = data!.files[name];
 		const added : boolean = kind === "added" || kind === "untracked";
-		return <div key={name} className={file === name ? "current" : ""}
-			onContextMenu={(event : React.MouseEvent) : void => showMenu(event, [
-				{ label : "Discard changes…", disabled : disabled || kind === "conflict", run : () : void =>
-					requestDiscard({ branch : data!.branch, head : data!.head, files : { [name] : kind } }) },
+		const targets : string[] = marked.includes(name) ? marked : [name];
+		return <div key={name} className={highlighted.has(name) || (!highlighted.size && file === name) ? "current" : ""}
+			onContextMenu={(event : React.MouseEvent) : void => {
+				if (!marked.includes(name)) { setHighlighted(new Set([name])); anchor.current = name; setChosen(name); }
+				showMenu(event, [
+				{ label : targets.length > 1 ? "Discard selected files… (" + targets.length + ")" : "Discard changes…",
+					disabled : disabled || targets.some((item : string) : boolean => data!.files[item] === "conflict"),
+					run : () : void => batchDiscard(targets) },
+				...discardMenu(),
 				copyAction("Copy relative path", name),
 				copyAction("Copy full path", path + "\\" + name.replaceAll("/", "\\")),
-			])}>
+			]); }}>
 			<input type="checkbox" aria-label={"Include " + name} disabled={saving || !canCommit(kind)}
 				checked={canCommit(kind) && !excluded.has(name)} onChange={() : void => {
 					const next : Set<string> = new Set(excluded);
 					if (next.has(name)) next.delete(name); else next.add(name);
 					setExcluded(next);
 				}} />
-			<button title={name + " (" + kind + ")"} onClick={() : void => setChosen(name)}
+			<button title={name + " (" + kind + ")"} aria-pressed={highlighted.has(name)}
+				onClick={(event : React.MouseEvent) : void => {
+					if (event.shiftKey) {
+						const start : number = visible.indexOf(anchor.current || file || name);
+						const end : number = visible.indexOf(name);
+						const range : string[] = visible.slice(Math.min(Math.max(0, start), end), Math.max(start, end) + 1);
+						setHighlighted(new Set(event.ctrlKey ? [...marked, ...range] : range));
+					} else if (event.ctrlKey || event.metaKey) {
+						const next : Set<string> = new Set(marked);
+						if (next.has(name)) next.delete(name); else next.add(name);
+						setHighlighted(next);
+						anchor.current = name;
+					} else { setHighlighted(new Set([name])); anchor.current = name; }
+					setChosen(name);
+				}}
 				onDoubleClick={() : void => {
 					void openInEditor(path, false, name).catch((reason : unknown) : void => setMergeMessage(String(reason)));
 				}}>
@@ -248,7 +289,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				<Octicon className={added ? "added" : kind} symbol={added ? diffAdded : kind === "deleted" ? diffRemoved : diffModified} />
 			</button>
 		</div>;
-	}), [visible, data, file, saving, disabled, excluded, path, requestDiscard]);
+	});
 	const stashAll = async (snapshot : Snapshot) : Promise<void> => {
 		if (disabled || !snapshot.head) return;
 		const { branch, head, files } = snapshot;
@@ -600,14 +641,14 @@ export const Repository = (props : Props) : React.JSX.Element => {
 				{changes ? <>
 					<div className="filter-files">
 						{showFilter && <TextBox type="search" placeholder="Filter" ariaLabel="Filter changed files" value={filter} onValueChanged={setFilter} />}
-						<label onContextMenu={(event : React.MouseEvent) : void => showMenu(event, [
-							{ label : "Discard all changes…", disabled : disabled || !files.length || Object.values(data?.files ?? {}).includes("conflict"),
-								run : () : void => requestDiscard({ branch : data!.branch, head : data!.head, files : data!.files, all : true }) },
-						])}><input type="checkbox" disabled={saving || !eligible.length} checked={eligible.length > 0 && selected.length === eligible.length}
+						<label onContextMenu={(event : React.MouseEvent) : void => showMenu(event, discardMenu())}>
+							<input type="checkbox" disabled={saving || !eligible.length} checked={eligible.length > 0 && selected.length === eligible.length}
 							ref={(el : HTMLInputElement | null) : void => { if (el) el.indeterminate = selected.length > 0 && selected.length < eligible.length; }}
 							onChange={() : void => setExcluded(new Set(selected.length === eligible.length ? eligible : []))} />
 							{files.length} changed {files.length === 1 ? "file" : "files"}
 						</label>
+						<Button disabled={disabled || !files.length} ariaHaspopup="menu"
+							onClick={(event : React.MouseEvent) : void => showMenu(event, discardMenu())}>Discard…</Button>
 					</div>
 					<div className="workspace-list">
 						{rows}

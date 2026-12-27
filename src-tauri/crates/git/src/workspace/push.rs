@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path, process::{Command, Output}};
 
 use serde::{Deserialize, Serialize};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 use super::{git, tags::TagSource};
 
@@ -55,8 +56,38 @@ impl PushStatus {
 
 pub const GITHUB_AUTH_FAILED: &str = "github_git_auth_failed";
 
-// Git stderr may include URLs, credentials and server-supplied text. Only return
-// fixed descriptions, the operation name and the process exit status to the UI.
+// Include only server rejection messages, never the command line or request headers.
+fn rejection_details(output: &Output, command: &Command) -> String {
+	let mut text: String = String::from_utf8_lossy(&output.stderr).into_owned();
+	for (key, value) in command.get_envs() {
+		if key != "DESKTOP_GITHUB_AUTH" { continue; }
+		if let Some(header) = value.and_then(|value| value.to_str()) {
+			text = text.replace(header, "[redacted]");
+			if let Some(encoded) = header.strip_prefix("Authorization: Basic ") {
+				text = text.replace(encoded, "[redacted]");
+				if let Ok(decoded) = STANDARD.decode(encoded) {
+					if let Ok(pair) = String::from_utf8(decoded) {
+						if let Some((_, token)) = pair.split_once(':') {
+							if !token.is_empty() { text = text.replace(token, "[redacted]"); }
+						}
+					}
+				}
+			}
+		}
+	}
+	let lines: Vec<String> = text.lines().filter(|line| {
+		line.starts_with("remote:") || line.contains("[remote rejected]")
+	}).take(16).map(|line| {
+		line.split_whitespace().map(|word| {
+			if word.contains("://") || word.contains('@') ||
+				["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"].iter().any(|prefix| word.contains(prefix)) {
+				"[redacted]".to_owned()
+			} else { word.chars().filter(|c| !c.is_control()).take(300).collect() }
+		}).collect::<Vec<String>>().join(" ")
+	}).collect();
+	lines.join("\n")
+}
+
 pub(super) fn checked(step: &str, command: &mut Command) -> Result<Output, String> {
 	let output: Output = command.env("LC_ALL", "C").output()
 		.map_err(|error| format!("git {step} could not start: {error}"))?;
@@ -105,7 +136,9 @@ pub(super) fn checked(step: &str, command: &mut Command) -> Result<Output, Strin
 	} else {
 		"Git returned an unrecognized error."
 	};
-	Err(format!("git {step} failed ({}). {reason}", output.status))
+	let details: String = if step == "push" { rejection_details(&output, command) } else { String::new() };
+	Err(format!("git {step} failed ({}). {reason}{}", output.status,
+		if details.is_empty() { String::new() } else { format!("\n\n{details}") }))
 }
 
 fn read(step: &str, command: &mut Command) -> Result<String, String> {

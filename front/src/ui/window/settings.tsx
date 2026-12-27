@@ -72,7 +72,7 @@ export const Settings = ({ confirmations, onSave, close } : Props) : React.JSX.E
 					{option("stash", "Stash all changes")}
 					{option("line", "Discard a single line")}
 					{option("file", "Discard changes to one file")}
-					{option("all", "Discard all changes")}
+					{option("all", "Discard multiple files or all changes")}
 					<small>Discard all includes unchecked files and files hidden by the filter.</small>
 					<strong>History</strong>
 					{option("undo", "Undo the latest unpushed commit")}

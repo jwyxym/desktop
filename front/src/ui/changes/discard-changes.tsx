@@ -28,6 +28,7 @@ export const DiscardDialog = ({ busy, request, onDismiss, onSubmit } : Props) : 
 			loading={busy} disabled={busy} dismissDisabled={busy}>
 			<DialogContent>
 				{all && <p>This includes all {names.length} changed files, even unchecked files and files hidden by the filter.</p>}
+				{!all && !line && <p>Discard changes to these {names.length} {names.length === 1 ? "file" : "files"}?</p>}
 				<ul>{names.map((name : string) : React.JSX.Element => <li key={name}>{name}</li>)}</ul>
 				{line ? <>
 					<p>Only this line will change. Added lines are removed and deleted lines are restored.</p>
