@@ -122,7 +122,13 @@ export const RepositorySecrets = ({ path, target, account, close } : Props) : Re
 						: <p>Replace the value of <strong className="selectable-text">{key}</strong>.</p>}
 					{duplicate && <p role="alert">This secret exists. Choose Update in the list.</p>}
 					{name && !valid && <p role="alert">Use letters, digits and underscores. Do not start with a digit or GITHUB_.</p>}
-					<Row><PasswordTextBox label="New secret value" value={value} onValueChanged={setValue} required /></Row>
+					<label className="secret-value">
+						<span>New secret value</span>
+						<textarea aria-label="New secret value" value={value} rows={7} required
+							autoComplete="off" autoCapitalize="off" spellCheck={false} disabled={busy}
+							onChange={(event : React.ChangeEvent<HTMLTextAreaElement>) : void => setValue(event.currentTarget.value)} />
+						<small>Supports multiple lines. The value is visible while editing.</small>
+					</label>
 				</>}
 				{error && <p className="selectable-text" role="alert">{error}</p>}
 			</DialogContent>

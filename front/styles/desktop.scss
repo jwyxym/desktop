@@ -41,6 +41,26 @@
 dialog.repository-secret {
 	width: 540px;
 	overflow-wrap: anywhere;
+	.secret-value {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-half);
+		textarea {
+			width: 100%;
+			box-sizing: border-box;
+			padding: var(--spacing-half);
+			font: var(--font-size) var(--font-family-monospace);
+			color: var(--text-color);
+			background: var(--background-color);
+			border: var(--contrast-border);
+			border-radius: var(--border-radius);
+			resize: vertical;
+			min-height: 100px;
+			max-height: 35vh;
+			user-select: text;
+		}
+		small { color: var(--text-secondary-color); }
+	}
 	[role="alert"], .delete-secret { color: var(--color-deleted); }
 	.secret-list {
 		padding: 0 var(--spacing) 0 0;
