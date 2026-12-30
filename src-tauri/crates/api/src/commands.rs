@@ -381,6 +381,11 @@ pub async fn repository_diff(path: PathBuf, file: String) -> Result<String, Stri
 }
 
 #[tauri::command]
+pub async fn image_diff(path: PathBuf, file: String, revision: Option<String>, previous: Option<String>) -> Result<workspace::images::Images, String> {
+	in_repository(path, move |root| workspace::images::preview(&root, &file, revision.as_deref(), previous.as_deref())).await
+}
+
+#[tauri::command]
 pub async fn discard_changes(
 	path: PathBuf, branch: String, head: Option<String>, files: BTreeMap<String, String>, line: Option<(usize, String)>,
 ) -> Result<(), String> {

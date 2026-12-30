@@ -71,6 +71,7 @@ mod branches;
 pub use branches::{BranchInfo, SwitchRequest, branch_info, restore_stash, stash_all_changes, switch_branch};
 mod history;
 pub mod commit_files;
+pub mod images;
 mod discard;
 pub use discard::discard_changes;
 pub mod tags;

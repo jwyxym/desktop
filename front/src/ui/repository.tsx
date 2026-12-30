@@ -22,6 +22,7 @@ import { DeleteBranch } from "./branches/delete-branch";
 import { StashAndSwitchBranch, type Destination, type Strategy } from "./branches/stash-and-switch-branch-dialog";
 import { MissingRepository } from "./missing-repository";
 import { Diff, DiffFind, type DiscardLine } from "./diff";
+import { ImageDiff, isImage } from "./image-diff";
 import { CommitDetails } from "./history/commit-details";
 import { CommitList, type Commit, type HistoryMetadata } from "./history/commit-list";
 import { UndoCommit, UndoDialog } from "./history/undo-commit";
@@ -185,7 +186,7 @@ export const Repository = (props : Props) : React.JSX.Element => {
 	useEffect(() : void => setDiff(""), [path, file]);
 	useEffect(() : (() => void) => {
 		let active : boolean = true;
-		if (file) {
+		if (file && !isImage(file)) {
 			invoke<string>("repository_diff", { path, file }).then((result : string) : void => {
 				if (active) setDiff(result || "No net difference from HEAD.");
 			}).catch((reason : unknown) : void => { if (active) setDiff(String(reason)); });
@@ -679,11 +680,12 @@ export const Repository = (props : Props) : React.JSX.Element => {
 			</aside>
 			{commit ? <CommitDetails key={commit[0]} path={path} commit={commit} finding={finding}
 				closeFind={() : void => setFinding(false)} /> : <section className="workspace-preview">
-				{finding && <DiffFind text={diff} close={() : void => setFinding(false)} />}
+				{finding && (!file || !isImage(file)) && <DiffFind text={diff} close={() : void => setFinding(false)} />}
 				{file ? <>
 					<header className="selectable-text">{file}</header>
-					<Diff key={file} text={diff || "Loading diff…"}
-						onDiscard={file && data && !disabled && canCommit(data.files[file]) ? discardLine : undefined} />
+					{isImage(file) ? <ImageDiff key={file} refresh={data}
+						path={path} file={file} /> : <Diff key={file} text={diff || "Loading diff…"}
+						onDiscard={file && data && !disabled && canCommit(data.files[file]) ? discardLine : undefined} />}
 				</> : <h2>{loading ? "Loading repository…" : !data ? "Repository unavailable" : !changes ? "No commits yet" :
 					files.length ? "No matching files" : "No local changes"}</h2>}
 			</section>}

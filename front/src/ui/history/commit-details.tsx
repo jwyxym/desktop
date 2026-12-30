@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Diff, DiffFind } from "../diff";
+import { ImageDiff, isImage } from "../image-diff";
 import { copyAction, showMenu } from "../lib/action-menu";
 import { Octicon, diffAdded, diffModified, diffRemoved, gitCommit } from "../octicons";
 import type { Commit } from "./commit-list";
@@ -77,7 +78,7 @@ export const CommitDetails = ({ path, commit, finding, closeFind } : Props) : Re
 		return () : void => { active = false; };
 	}, [path, revision]);
 	useEffect(() : (() => void) | undefined => {
-		if (!file) return;
+		if (!file || isImage(file.path)) return;
 		let active : boolean = true;
 		invoke<string>("commit_file_diff", { path, revision, file : file.path, previous : file.previous })
 			.then((patch : string) : void => {
@@ -104,8 +105,9 @@ export const CommitDetails = ({ path, commit, finding, closeFind } : Props) : Re
 				</div>
 				<section className="workspace-preview">
 					<header className="selectable-text" title={file.path}>{file.path}</header>
-					{finding && <DiffFind text={text} close={closeFind} />}
-					<Diff key={file.path} text={text} />
+					{finding && !isImage(file.path) && <DiffFind text={text} close={closeFind} />}
+					{isImage(file.path) ? <ImageDiff path={path} file={file.path} revision={revision} previous={file.previous} /> :
+						<Diff key={file.path} text={text} />}
 				</section>
 			</div>}
 	</section>;
