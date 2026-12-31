@@ -145,9 +145,10 @@ pub fn merge_branch(root: &Path, branch: &str, head: &str, source: &str, remote:
 	if !current.branches.contains(&current.branch) || current.branch != branch || current.head.as_deref() != Some(head) {
 		return Err("The current branch or HEAD changed. Refresh and choose the merge target again.".into());
 	}
-	if repo.state().is_some() || current.files.values().any(|kind| kind != "untracked") {
-		return Err("Finish the current Git operation and commit or stash tracked changes before merging.".into());
+	if repo.state().is_some() {
+		return Err("Finish the current Git operation before merging.".into());
 	}
+	// Let Git check whether the merge would overwrite local changes.
 	let reference: String = if remote && current.remotes.iter().any(|name| name == source) {
 		format!("refs/remotes/{source}")
 	} else if !remote && source != branch && current.branches.iter().any(|name| name == source) {

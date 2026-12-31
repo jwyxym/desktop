@@ -61,7 +61,7 @@ pub fn execute(
 		}
 	}
 	if repo.state().is_some() { return Err("Finish the current Git operation first.".into()); }
-	if matches!(action, Operation::Pull | Operation::Rebase | Operation::Squash) && !current.files.is_empty() {
+	if matches!(action, Operation::Rebase | Operation::Squash) && !current.files.is_empty() {
 		return Err("Commit or stash local changes before continuing.".into());
 	}
 	if !matches!(action, Operation::Fetch | Operation::Worktree | Operation::Rename) && !current.branches.contains(&branch) {
