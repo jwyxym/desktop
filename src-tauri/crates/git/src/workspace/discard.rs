@@ -110,6 +110,20 @@ pub fn discard_changes(
 		None => HashSet::new(),
 	};
 	let indexed: HashSet<String> = paths(root, &["ls-files", "--cached", "-z"])?;
+	let mut gitlinks: BTreeMap<String, String> = BTreeMap::new();
+	if let Some(id) = head.as_deref() {
+		let tree: Output = git(root).args(["ls-tree", "-r", "-z", id]).output().map_err(|error| error.to_string())?;
+		if !tree.status.success() { return Err("Cannot verify submodules.".into()); }
+		let entries: String = String::from_utf8(tree.stdout).map_err(|_| "Unsupported submodule path encoding.")?;
+		for entry in entries.split_terminator('\0') {
+			if entry.starts_with("160000 commit ") {
+				if let Some((metadata, name)) = entry.split_once('\t') {
+					let id: &str = metadata.split_whitespace().nth(2).ok_or("Invalid submodule entry.")?;
+					gitlinks.insert(name.into(), id.into());
+				}
+			}
+		}
+	}
 	let untracked: HashSet<String> = paths(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
 	let mut restore: Vec<String> = Vec::new();
 	let mut unstage: Vec<String> = Vec::new();
@@ -121,6 +135,28 @@ pub fn discard_changes(
 			return Err(format!("Cannot discard {name}. Refresh and review the changes."));
 		}
 		let mut file: PathBuf = canonical.join(&name);
+		if let Some(target) = gitlinks.get(&name) {
+			if line.is_some() { return Err("Discard the whole submodule instead of a commit-ID line.".into()); }
+			if !file.is_dir() { return Err(format!("Initialize submodule {name} before discarding it.")); }
+			if file.exists() {
+				let actual: PathBuf = dunce::canonicalize(&file).map_err(|error| error.to_string())?;
+				if actual != file { return Err(format!("Submodule path changed: {name}")); }
+				// Validate the checkout before allowing recursive restore.
+				let child: Repository = gix::open(&file).map_err(|_| format!("Initialize submodule {name} before discarding it."))?;
+				if child.state().is_some() { return Err(format!("Finish the Git operation inside {name} first.")); }
+				let target_files: HashSet<String> = paths(&file, &["ls-tree", "-r", "--name-only", "-z", target])?;
+				// Recursive restore may overwrite an untracked file if that path
+				// exists in the target commit. Refuse before changing the index.
+				for new in paths(&file, &["ls-files", "--others", "-z"])? {
+					if target_files.iter().any(|old| old == &new || old.starts_with(&(new.clone() + "/")) ||
+						new.starts_with(&(old.clone() + "/"))) {
+						return Err(format!("Move untracked file {name}/{new} before restoring the submodule."));
+					}
+				}
+			}
+			restore.push(name);
+			continue;
+		}
 		let exists: bool = match fs::symlink_metadata(&file) {
 			Ok(info) if info.is_file() => {
 				let actual: PathBuf = dunce::canonicalize(&file).map_err(|error| error.to_string())?;
@@ -165,7 +201,7 @@ pub fn discard_changes(
 		}
 	}
 	if let Some(id) = head.filter(|_| !restore.is_empty()) {
-		with_paths(git(root).args(["restore", "--source", &id, "--staged", "--worktree"]), &restore)?;
+		with_paths(git(root).args(["restore", "--source", &id, "--staged", "--worktree", "--recurse-submodules"]), &restore)?;
 	}
 	if !unstage.is_empty() {
 		with_paths(git(root).args(["rm", "--cached", "--quiet", "--force"]), &unstage)?;

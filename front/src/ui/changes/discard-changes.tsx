@@ -35,6 +35,8 @@ export const DiscardDialog = ({ busy, request, onDismiss, onSubmit } : Props) : 
 					<pre>{line[1].split("\n")[line[0]]}</pre>
 				</> : <p>Staged and unstaged changes will be lost. Tracked files will be restored to HEAD.
 					New files will be removed and may not be recoverable.</p>}
+				{!line && <p>Selected submodules return to the commit recorded in HEAD. Tracked changes inside them are discarded;
+					untracked files inside submodules are kept.</p>}
 				<p><strong>This cannot be undone in Desktop.</strong></p>
 			</DialogContent>
 			<DialogFooter>
